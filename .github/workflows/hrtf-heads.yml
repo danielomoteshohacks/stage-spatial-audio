@@ -31,7 +31,7 @@ jobs:
         run: python -m pip install -e . "h5py>=3.10"
       - name: Build the pack
         run: python tools/hrtf-pack/build_pack.py --subject ${{ matrix.subject }} --out dist/hrtf
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pack-${{ matrix.subject }}
           path: dist/hrtf
