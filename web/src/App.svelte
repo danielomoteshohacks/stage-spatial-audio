@@ -78,6 +78,8 @@
   let fetched = new Set<number>();
   let pumping = false;
   let runToken = 0;
+  // True while a Create press waits for a sleeping server to wake, so the screen says so.
+  let waking = $state(false);
 
   function audio(): AudioContext {
     ctx ??= new AudioContext({ latencyHint: "playback" });
@@ -91,7 +93,39 @@
     if (!shelves.length) shelves = (seedCatalogue as { shelves: typeof shelves }).shelves;
   }
 
-  async function check() {
+  // One wake-up attempt at a time: the page load, a backend change and a Create press can all ask
+  // for it, and they share the same attempt instead of piling requests on a Space that is starting.
+  let checking: Promise<void> | null = null;
+  function check(): Promise<void> {
+    checking ??= runCheck().finally(() => (checking = null));
+    return checking;
+  }
+
+  // Make sure the server is awake before a file is sent to it. A sleeping Hugging Face Space
+  // answers with its own waking page, which carries no CORS headers, so the browser reports the
+  // upload as a network failure ("interrupted") instead of a slow server. A visitor who presses
+  // Create straight after opening the page used to hit exactly that.
+  async function ensureAwake(token: number) {
+    if (status === "online") {
+      try {
+        await jobs.health(backend);
+        return;
+      } catch {
+        // It answered when the page loaded but has gone to sleep or restarted since.
+      }
+    }
+    waking = true;
+    try {
+      await check();
+    } finally {
+      if (token === runToken) waking = false;
+    }
+    if (status !== "online") {
+      throw new BackendError("The server is not answering right now. It may be restarting; please try again in a few minutes.", "unreachable");
+    }
+  }
+
+  async function runCheck() {
     status = "checking";
     loadSeedShelves();
     // A sleeping Space takes up to a minute or two to wake, and answers the first requests slowly
@@ -134,6 +168,7 @@
     abort?.abort();
     abort = null;
     runToken++;
+    waking = false;
     cancelAnimationFrame(raf);
     player?.dispose();
     player = null;
@@ -353,8 +388,22 @@
           if (job) void pump(job, token);
         }
       });
+      await ensureAwake(token);
+      if (token !== runToken) return;
       uploading = 0;
-      const path = await uploadFile(backend, file, (f) => (uploading = f), ac.signal);
+      let path: string;
+      try {
+        path = await uploadFile(backend, file, (f) => (uploading = f), ac.signal);
+      } catch (e) {
+        // One retry after a network failure: the Space can go to sleep or restart between the
+        // health check and the upload, and a second try after it wakes usually goes through.
+        if (!(e instanceof BackendError && e.kind === "unreachable") || token !== runToken) throw e;
+        uploading = null;
+        await ensureAwake(token);
+        if (token !== runToken) return;
+        uploading = 0;
+        path = await uploadFile(backend, file, (f) => (uploading = f), ac.signal);
+      }
       uploading = null;
       const opts = { ...o, fmt: pickFormat(formats) };
       const data = [{ path, orig_name: file.name, meta: { _type: "gradio.FileData" } }, optionsJson(opts)];
@@ -490,7 +539,7 @@
 {:else if tab === "library"}
   <Library items={libItems} {sizes} onplay={(i, q) => open(Math.max(0, q.findIndex((x) => x.id === i.id)), q)} onremove={removeItem} oncreate={() => (tab = "create")} />
 {:else}
-  <Create {job} {uploading} {head} {error} onstart={startUpload} oncancel={cancelJob} oncalibrate={openCalibration} />
+  <Create {job} {uploading} {waking} {head} {error} onstart={startUpload} oncancel={cancelJob} oncalibrate={openCalibration} />
 {/if}
 
 {#if current && sheet !== "player"}

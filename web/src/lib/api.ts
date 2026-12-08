@@ -232,7 +232,10 @@ export function uploadFile(
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total);
     };
-    xhr.onerror = () => reject(new BackendError("The upload was interrupted.", "unreachable"));
+    // The browser gives no reason for a network failure; a waking or restarting server is the
+    // usual cause here, so say what to do rather than only that it failed.
+    xhr.onerror = () =>
+      reject(new BackendError("The upload did not get through. The server may be restarting; please try again in a minute.", "unreachable"));
     xhr.onabort = () => reject(new BackendError("Cancelled.", "cancelled"));
     xhr.onload = () => {
       if (xhr.status < 200 || xhr.status >= 300) {

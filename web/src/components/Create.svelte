@@ -10,6 +10,7 @@
   let {
     job,
     uploading,
+    waking = false,
     head,
     error,
     onstart,
@@ -18,6 +19,8 @@
   }: {
     job: JobState | null;
     uploading: number | null;
+    /** The server was asleep and is starting; the upload begins once it answers. */
+    waking?: boolean;
     head: string;
     error: string | null;
     onstart: (file: File, o: JobOptions) => void;
@@ -32,7 +35,7 @@
   let motion = $state(0.5);
   let excerpt = $state(false);
 
-  const running = $derived(uploading !== null || (job !== null && !job.done));
+  const running = $derived(waking || uploading !== null || (job !== null && !job.done));
   const pct = $derived(job?.chunks_total ? Math.round(((job.chunks_done ?? 0) / job.chunks_total) * 100) : 0);
 
   function start() {
@@ -114,8 +117,11 @@
     {/if}
   {:else}
     <section class="progress matte" aria-live="polite">
-      <h2>{uploading !== null && !job ? "Uploading" : job?.done ? "Done" : "Working"}</h2>
-      {#if uploading !== null && !job}
+      <h2>{waking && !job ? "Waking the server" : uploading !== null && !job ? "Uploading" : job?.done ? "Done" : "Working"}</h2>
+      {#if waking && !job}
+        <!-- Said plainly, so a first visitor waits instead of assuming the app is broken. -->
+        <p class="small muted">It sleeps when nobody has used it for a while. Waking it can take up to two minutes; your song uploads as soon as it answers.</p>
+      {:else if uploading !== null && !job}
         <div class="bar"><span style:width="{Math.round(uploading * 100)}%"></span></div>
       {:else}
         <ol>
