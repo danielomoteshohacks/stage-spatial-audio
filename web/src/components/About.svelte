@@ -24,7 +24,7 @@
     </ol>
     <p>
       The engine is about 1,500 lines of dependency-free C++ compiled to a 58 KB WebAssembly module. It runs in a background
-      thread, renders a four-minute song in a few seconds and is checked by 105 unit tests, including the EBU loudness test
+      thread, renders a four-minute song in a few seconds and is checked by 109 unit tests, including the EBU loudness test
       signals and comparisons against a spherical-head model.
     </p>
   </section>
