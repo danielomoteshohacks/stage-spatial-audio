@@ -5,13 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f3f4f8" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="SoundStage turns any song into a spatial scene around you on headphones, on any phone, and keeps the vocal and the bass where the artist put them." />
+    <meta name="description" content="SoundStage renders a stereo mix to binaural for headphones in your browser, measures the result against the original, and exports it. Nothing is uploaded." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- Cover art is served by the catalogue's own hosts; open the connection early. -->
-    <link rel="preconnect" href="https://api.openverse.org" crossorigin />
-    <title>SoundStage</title>
+    <title>SoundStage: stereo to binaural in the browser</title>
     <script>
       // Set the theme before the first paint, so a dark-mode listener never sees a flash of light.
       try {
@@ -23,7 +21,7 @@
   </head>
   <body>
     <div id="app"></div>
-    <noscript>SoundStage needs JavaScript to decode and play audio in your browser.</noscript>
+    <noscript>SoundStage needs JavaScript and WebAssembly: it renders and measures audio in your browser.</noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

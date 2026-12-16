@@ -1,30 +1,18 @@
 <script lang="ts">
-  // Drop a file or tap to choose one. Only the file's name and tags are read here; the audio is
-  // sent to the server when the render starts.
-  import { ALLOWED } from "../lib/format";
+  // Drop a file or choose one. Nothing is uploaded: the file is read and rendered in this browser.
+  import { ACCEPT } from "../lib/audio";
   import Icon from "./Icon.svelte";
 
-  let { disabled = false, onfile }: { disabled?: boolean; onfile: (f: File) => void } = $props();
+  let { disabled = false, compact = false, onfile }: { disabled?: boolean; compact?: boolean; onfile: (f: File) => void } = $props();
   let over = $state(false);
   let input: HTMLInputElement | undefined = $state();
-  let refused = $state("");
-
-  function take(f: File | undefined | null) {
-    if (!f) return;
-    const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
-    if (!ALLOWED.includes(ext)) {
-      refused = `${f.name} is not a file SoundStage can read. Choose wav, flac, mp3, ogg or m4a.`;
-      return;
-    }
-    refused = "";
-    onfile(f);
-  }
 </script>
 
 <button
   type="button"
-  class="drop matte"
+  class="drop"
   class:over
+  class:compact
   {disabled}
   onclick={() => input?.click()}
   ondragover={(e) => {
@@ -35,58 +23,73 @@
   ondrop={(e) => {
     e.preventDefault();
     over = false;
-    take(e.dataTransfer?.files?.[0]);
+    const f = e.dataTransfer?.files?.[0];
+    if (f) onfile(f);
   }}
 >
-  <span class="ring" aria-hidden="true"><Icon name="upload" size={26} /></span>
-  <span class="title">Drop a song</span>
-  <span class="faint">or tap to choose one: wav, flac, mp3, ogg or m4a, up to 12 minutes</span>
+  <span class="ring" aria-hidden="true"><Icon name="upload" size={compact ? 18 : 24} /></span>
+  <span class="text">
+    <span class="title">{compact ? "Open another file" : "Drop a stereo file here"}</span>
+    {#if !compact}<span class="faint">or choose one: WAV, FLAC, MP3, Ogg, Opus or M4A, up to 15 minutes. It stays on this device.</span>{/if}
+  </span>
 </button>
-<input bind:this={input} class="sr-only" type="file" accept=".wav,.flac,.mp3,.ogg,.m4a,audio/*" tabindex="-1" aria-hidden="true"
-  onchange={(e) => take((e.currentTarget as HTMLInputElement).files?.[0])} />
-{#if refused}<p class="refused" role="alert">{refused}</p>{/if}
+<input bind:this={input} class="sr-only" type="file" accept={[...ACCEPT, "audio/*"].join(",")} tabindex="-1" aria-hidden="true"
+  onchange={(e) => {
+    const el = e.currentTarget as HTMLInputElement;
+    const f = el.files?.[0];
+    el.value = "";
+    if (f) onfile(f);
+  }} />
 
 <style>
   .drop {
     width: 100%;
-    display: grid;
-    justify-items: center;
-    gap: var(--gap-2);
-    padding: var(--gap-6) var(--gap-5);
-    cursor: pointer;
-    text-align: center;
-    border-style: dashed;
-    transition: border-color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
+    display: flex;
+    align-items: center;
+    gap: var(--gap-4);
+    padding: var(--gap-5);
+    text-align: left;
+    background: var(--surface-2);
+    border: 1.5px dashed var(--hairline-strong);
+    border-radius: var(--radius-md);
+    transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
   }
-
-  .drop.over {
+  .drop.compact {
+    padding: var(--gap-2) var(--gap-4);
+    border-style: solid;
+    width: auto;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+  }
+  .drop.over,
+  .drop:hover {
     border-color: var(--accent);
-    transform: scale(1.01);
   }
-
+  .drop.over {
+    background: var(--accent-soft);
+  }
   .ring {
-    width: 56px;
-    height: 56px;
+    flex: none;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     background: var(--accent-soft);
     color: var(--accent);
-    box-shadow: 0 0 0 10px var(--accent-soft);
   }
-
+  .compact .ring {
+    width: 32px;
+    height: 32px;
+  }
+  .text {
+    display: grid;
+    gap: 2px;
+  }
   .title {
-    font-family: var(--font-display);
-    font-size: var(--text-xl);
+    font-weight: 600;
   }
-
   .faint {
-    font-size: var(--text-sm);
-  }
-
-  .refused {
-    margin-top: var(--gap-2);
-    color: var(--fail);
     font-size: var(--text-sm);
   }
 </style>

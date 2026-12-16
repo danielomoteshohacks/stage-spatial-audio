@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const bytes = readFileSync(root + "web/src/lib/core/soundstage.wasm");
-const table = readFileSync(root + "web/public/hrtf/ku100-horizontal.bin");
+const table = readFileSync(root + "web/src/lib/core/ku100-horizontal.bin");
 const { instance } = await WebAssembly.instantiate(bytes, {});
 const x = instance.exports;
 const mem = () => x.memory.buffer;

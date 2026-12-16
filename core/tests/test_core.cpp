@@ -436,7 +436,7 @@ static void test_speed() {
 }
 
 int main(int argc, char** argv) {
-  const char* path = argc > 1 ? argv[1] : "web/public/hrtf/ku100-horizontal.bin";
+  const char* path = argc > 1 ? argv[1] : "web/src/lib/core/ku100-horizontal.bin";
   FILE* f = std::fopen(path, "rb");
   if (!f) { std::printf("cannot open %s\n", path); return 2; }
   std::fseek(f, 0, SEEK_END);

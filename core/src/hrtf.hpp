@@ -1,4 +1,4 @@
-// Head filters from the horizontal-plane table (web/public/hrtf/ku100-horizontal.bin).
+// Head filters from the horizontal-plane table (web/src/lib/core/ku100-horizontal.bin).
 //
 // Each direction is stored as a log magnitude per ear plus one interaural time difference
 // (tools/make_hrtf_asset.py explains where both come from). A filter is rebuilt for any sample
