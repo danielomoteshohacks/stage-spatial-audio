@@ -52,7 +52,9 @@
     if (!g) return;
     const css = getComputedStyle(canvas);
     const played = css.getPropertyValue(s === "spatial" ? "--lagoon" : "--coral").trim() || "#07756a";
-    const rest = css.getPropertyValue("--surface-3").trim() || "#e6e8ef";
+    // The unplayed part in the caption colour at half strength: visible on both themes, and
+    // still clearly behind the played part.
+    const rest = css.getPropertyValue("--text-3").trim() || "#5f6378";
     const head = css.getPropertyValue("--text").trim() || "#14162b";
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -63,8 +65,10 @@
       const bh = Math.max(2, v * (h - 8));
       const x = i * 3;
       g.fillStyle = x < at ? played : rest;
+      g.globalAlpha = x < at ? 1 : 0.5;
       g.fillRect(x, (h - bh) / 2, 2, bh);
     }
+    g.globalAlpha = 1;
     if (d > 0) {
       g.fillStyle = css.getPropertyValue("--text-3").trim() || "#5f6378";
       for (const c of cues) g.fillRect(Math.round((c.at / d) * w), h - 6, 1, 6);
