@@ -1,282 +1,176 @@
 # SoundStage
 
-**A spatial audio engine that lives inside the music app: any song, any phone, no Dolby hardware, artist in control.**
+**Render a stereo mix to binaural for headphones, in the browser, and measure exactly what changed.**
 
 [![CI](https://github.com/danielomoteshohacks/stage-spatial-audio/actions/workflows/ci.yml/badge.svg)](https://github.com/danielomoteshohacks/stage-spatial-audio/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-v3%20in%20listening%20tests-1FC8B4.svg)
-![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)
+![Engine](https://img.shields.io/badge/engine-C%2B%2B17%20to%20WebAssembly%2C%2054%20KB-1FC8B4.svg)
 
-> SoundStage is an independent research and engineering project. It is not affiliated with, or endorsed by, Spotify, Apple or Dolby.
+**Open it:** <https://soundstage-phi.vercel.app> (with headphones on)
 
----
+![SoundStage on a desktop](docs/screens/workbench-desktop-light.png)
 
-## Why this exists
+SoundStage takes a stereo file, places it on a virtual stage in front of a measured human head,
+and gives back a binaural file for headphones, with a side-by-side measurement of the original
+and the render. It does two jobs:
 
-Streaming services now compete on sound. Lossless audio has become common, and spatial audio is the
-next gap. Today, spatial music mostly means a dedicated Dolby Atmos mix of each song, and on
-Android the experience also depends on the phone maker supplying Dolby support: without it, the
-same track plays in plain stereo. Spotify offers lossless, and as of early 2026 no native spatial format.
+- **Upmixing:** turn a stereo master into a headphone version that sits in front of you instead
+  of inside your head, without changing its loudness, its tone or its centre.
+- **Testing:** hear and measure what a binaural render does to a mix: loudness, true peak,
+  correlation, mono compatibility, interaural cross-correlation, and level, level difference and
+  coherence in 30 frequency bands, for the original and the render side by side.
 
-SoundStage asks a different question: **what if the app itself owned the renderer?** Then it would work on any
-phone, on any song, and the artist could decide whether their track receives it.
+Everything runs on your machine. The audio never leaves the browser, there is no account and no
+server, and the page works offline after the first visit.
 
-## The idea in one minute
+## Using it
 
-Most upmixers invent positions. SoundStage does the opposite: **it keeps every sound where the
-mix put it**, splits the song into its parts, and builds a scene around the listener from them,
-through measured human-ear filters in a real-sounding room. The vocal, the bass and the kick never
-move; below 120 Hz the record passes through untouched. A fidelity guard compares every render
-with the original and says what it found.
+1. Drop a file on the page (WAV at any rate from 8 to 384 kHz, 8 to 32-bit or float; FLAC, MP3,
+   Ogg, Opus or AAC through the browser's decoder), or pick a test signal.
+2. Press play. **A** is the original and **B** the render. They switch sample-locked and at the
+   same loudness, so the comparison is fair.
+3. Adjust the stage width, the room, and how the centre is treated. The render follows after a
+   short pause.
+4. Read the measurements, then export a 24-bit WAV (with TPDF dither), a 32-bit float WAV, or the
+   full report as JSON.
+
+Keyboard: Space plays and pauses, A and B choose the version, T toggles between them, and the
+arrow keys move 5 seconds.
+
+The **test signals** are generated in the page and are the same every time, so renders can be
+compared across settings and versions: a pan walk (hard left to hard right, then out-of-phase and
+uncorrelated bursts), pink noise in the centre, and a short demo mix with known positions.
+
+## How the render works
 
 ```mermaid
 flowchart LR
-    A[Stereo song] --> B[Separation<br/>our engine, else the teacher]
-    B --> C[Analysis<br/>beats, sections, genre]
-    C --> D[Plan<br/>template, motion, plan.json]
-    D --> E[Scene<br/>objects, 7.1.4 bed, motion]
-    E --> F[Binaural rooms<br/>SADIE II KU100 ears]
-    F --> G[Neutrality<br/>bass bypass, timbre, loudness]
-    G --> H[Guard report<br/>verdict and reasons]
+    A[Stereo in] --> B[Bass below the crossover<br/>passes through, zero phase]
+    A --> C[STFT 2048, hop 512]
+    C --> D[Centre, sides and ambience<br/>by inter-channel similarity]
+    D --> E[Sides at plus and minus the stage angle<br/>ambience wide and behind]
+    E --> F[Minimum-phase KU100 head filters<br/>plus the far ear's delay]
+    F --> G[Width and timbre matched<br/>in third-octave bands]
+    G --> H[Loudness matched, BS.1770<br/>true-peak limited]
+    B --> H
+    H --> I[Binaural out]
 ```
 
-## Three complete tiers
+- **Split.** Each time-frequency cell is divided between centre, sides and ambience by how alike
+  the two channels are there (after Avendano and Jot, 2004). No neural network is involved, so
+  there are no separation artefacts and no model to download.
+- **The centre stays as mixed** by default: the vocal, kick and bass are not filtered, so a mix
+  that works in mono keeps working in mono. "Placed in front" sends the centre through the head
+  filters at 0 degrees instead.
+- **Heads.** Measured filters from the SADIE II database (Neumann KU100, University of York),
+  converted to minimum phase with the interaural delay put back as a pure delay. The delay is
+  fitted to the measured onsets with a spherical-head model (radius 9.3 cm), which removes the
+  phase wrapping that makes many HRTF sets sound narrow.
+- **Neutral by construction.** Two passes. The first renders and measures; the second corrects
+  the width (side-to-mid level per band, so the render is never narrower than the record) and the
+  tone (the render's level per band matched to the original's). The integrated loudness is then
+  matched to the original within 0.5 LU, and a look-ahead limiter keeps the true peak under the
+  ceiling (-1 dBTP by default).
 
-| Tier | Neural network | Runs where | What it adds |
-|---|---|---|---|
-| **Lite** | None | On the device, real time | Pan-anchored rendering of the whole mix; works on any song instantly |
-| **Standard** | Small separation model | Offline, once per track | Per-stem roles and distances |
-| **Studio** | Separation plus refiner | Offline, once per track | Cleaner stems on hard passages, for flagship tracks |
+The engine is about 1,400 lines of dependency-free C++17 in [`core/`](core/), compiled with clang
+to a 54 KB WebAssembly module (18 KB gzipped) that needs no imports and no JavaScript glue. It
+runs in a worker, so the page stays responsive while it works. A four-minute song renders in about
+6 seconds under Node (40 times real time) and uses under 200 MB.
 
-Each tier is a complete product, not a stripped-down demo. Every tier must beat the one below it in
-blind listening tests to earn its cost.
+## What it measures
 
-## How we know it works
-
-No claim is made without a measurement. Each claim is a hypothesis with a pass condition written
-before the test is run (see [`experiments/`](experiments/)).
-
-| Claim | Gate |
+| Measure | Definition |
 |---|---|
-| Lite is preferred over a generic stereo virtualiser | Lower end of the 95 percent interval above 50 percent |
-| The timbre bound keeps the tone without losing direction | Average deviation at most 1.5 dB |
-| Role-based distance beats one room for everything | Preferred in blind A/B |
-| The real-time core is light | WebAssembly at most 300 KB; CPU at most 5 percent of one mid-range phone core |
-| Triage-and-refine keeps the ensemble's gain cheaply | At least 90 percent of the gain at no more than 40 percent of the cost |
+| Integrated, momentary max and short-term max loudness (LUFS) | ITU-R BS.1770-4, EBU Tech 3341 |
+| Loudness range (LU) | EBU Tech 3342 |
+| True peak (dBTP) | BS.1770-4 annex 2, 4x oversampling (2x at 96 kHz and above) |
+| Sample peak, RMS and DC per channel | |
+| Correlation | Pearson, -1 to +1 |
+| Side to mid (dB) | How wide the signal is |
+| Mono loss (LU) | Loudness lost when the two channels are summed, or "cancels" |
+| IACC and its lag | Largest normalised interaural cross-correlation within 1 ms either way |
+| Per band (30 third-octaves) | Left, right, mid and side level, level difference, coherence |
 
-Results, including failures, will be published here with sample sizes and confidence intervals.
+The head filter at the current stage angle is drawn as well, so you can see what each ear receives.
 
-## Try it
+## Tests
 
-On a phone with headphones: <https://soundstage-phi.vercel.app>. Drop a song you own, wait for
-the stage to be built, and switch between Original and Spatial. The processing server is
-<https://danieltesh-soundstage.hf.space> (a sleeping Space takes a minute to wake).
+| Suite | What it checks |
+|---|---|
+| `core/test.sh`: 98 native checks under ASan and UBSan | Maths approximations; FFT against a direct transform and round trip; loudness of reference sines and the Tech 3342 range case; true peak of an inter-sample peak; the limiter's ceiling; the head filters' delays against the model, level differences and left-right symmetry; the bass bypass; a mono record rendered unchanged; placement by level and by time; loudness, true peak and width after rendering; silence, DC, one sample, full-scale squares, out-of-range settings; the analysis on known signals (polarity, delay, fractional delay, band levels); speed |
+| `core/tests/wasm_check.mjs` | The built module loads with no imports, places a source, and how fast it runs |
+| `web`: vitest, 38 tests | The shipped WebAssembly module end to end at 44.1, 48 and 96 kHz; WAV reading (8 to 32-bit, float, EXTENSIBLE, cut short) and writing; fold-down from mono and 5.1; the test signals |
+| `web/e2e/workbench.mjs` in Chromium | The built page on desktop and phone: first visit in both themes, fourteen kinds of input including damaged ones, exports checked byte by byte, rapid control changes, 10 and 15 minute files, a throttled phone on slow 4G, offline, keyboard only |
+| Lighthouse (mobile) | Performance and accessibility at least 0.9 |
 
-On your own machine, in two terminals (Python 3.10+, Node 20+):
+Not yet done: a controlled listening test. The measurements show the render keeps the loudness,
+the tone and the centre and places the sides where they are meant to be; whether people prefer it
+to plain stereo on headphones is for listeners to say.
+
+## Build it
+
+Web (Node 20 or later):
 
 ```bash
-python -m pip install -e ".[backend]"   # add ",separation" for stems (installs torch, demucs)
-python space/app.py                      # http://127.0.0.1:7860
-cd web && npm ci && npm run dev          # http://localhost:5173
+cd web
+npm ci
+npm run dev        # http://localhost:5173
+npm test           # unit tests, including the WebAssembly engine
+npm run build && node e2e/workbench.mjs   # browser tests (needs the playwright package)
 ```
 
-From the command line, without the web app:
+Engine (clang and wasm-ld from LLVM 15 or later; any C++17 compiler for the tests):
 
 ```bash
-python scripts/process_track.py track.flac --mode lite --profile space:living_room --out-dir runs/a
+./core/test.sh                    # native unit tests with sanitizers
+./core/build.sh                   # writes web/src/lib/core/soundstage.wasm
+node core/tests/wasm_check.mjs    # checks the module under Node
 ```
 
-Tracks are processed and deleted after 30 minutes; use audio you own or may use.
-
-## Status
-
-v3 is live: <https://soundstage-phi.vercel.app> (web app) and
-<https://danieltesh-soundstage.hf.space> (processing). v2 sounded like the stereo mix pushed
-backwards (decision 0022); v3 treats the song as objects. What exists, honestly:
-
-- **Objects, not a widened stereo image** (0024 to 0026): each separated part is a dry point source
-  through a measured head at its own direction, with a sparse set of early reflections and no
-  late tail; the room that was in the recording returns from the sides, rear and above; placement
-  comes from data (`configs/placement/`); parts move on musical events within speed and range caps;
-  several measured heads and a short calibration game that picks the one that fits your ears.
-- **Separation cascade** (0023): six levels behind a licence-checked manifest, with our own
-  post-processing and a per-part quality score. **The neural levels have never run**: this
-  environment has no GPU and could not reach the weight hosts. What runs today is the model-free
-  levels on top of a four-stem separator (htdemucs on the Space).
-- **Whole songs, streamed** (0027): rendered in chunks, played while they render, Opus segments;
-  time to first sound 1.9 s on the model-free path; first sound with the neural cascade is not measured.
-- **A catalogue to stream** (0028): 115 openly licensed tracks (CC BY, CC BY-SA; never NoDerivatives),
-  verified, with creator and licence shown, search and 11 shelves.
-- **The product** (0029, `web/BRAND.md`): light by default and dark, tab bar, mini player, full
-  now-playing with an Original and Spatial switch, library on the device, calibration game,
-  blind test with a slot for a reference rendering you load yourself. Lighthouse (mobile, median of
-  3): performance 0.98 light and 0.99 dark, accessibility 1.00. Screens: [`docs/screens/`](docs/screens/).
-- **Fidelity guard** (0011), **real ears** (0012 to 0014), **our separator** (0015, **weights not
-  trained yet**): as in v2.
-- **Not claimed:** no perceptual result yet, and nothing here says SoundStage matches or beats any
-  commercial format. The numbers below are objective measurements of where sound is placed; the
-  blind test decides what people prefer.
-
-## Benchmark: v1, v2 and v3
-
-Two benchmarks, because the first one cannot judge v3. Both are objective, on generated songs
-(no recordings), reproducible with the scripts named, raw rows in
-[`docs/benchmarks/`](docs/benchmarks/) (decision 0030).
-
-**1. Where the sound is placed.** `scripts/benchmark_groundtruth.py`: two generated songs of 15
-parts with known 3D positions, folded to stereo; each engine sees only the stereo fold and the
-stems it is given, 30 s, means. "True parts" hands v3 the 15 true parts (what a perfect separator
-would give); "four stems" hands v3 the four true stems and our model-free split of them (what
-today's separators plus our DSP levels give). v2 always gets the four stems.
-
-| Measure | Truth | v2 | v3, true parts | v3, four stems |
-|---|---|---|---|---|
-| Direct energy outside the front (azimuth) | 31.5% | 14.1% | **45.2%** | 30.1% |
-| Distance of the direction-energy map from the truth (degrees, lower better) | 0 | 24.5 | 12.3 | **6.6** |
-| Per-part angular error, RMS (degrees, lower better) | 0 | 51.2 | **16.4** | 67.2 |
-| Median direct-to-reverberant ratio (dB) | n/a | -6.1 | 26.2 | 29.2 |
-| IACC (lower: further from the head centre) | n/a | 0.72 | 0.54 | 0.89 |
-| Timbre deviation (dB, lower better) | n/a | 1.73 | 0.78 | 0.64 |
-| Guard verdict | | pass, pass | pass, pass | review, pass |
-
-Read it plainly. With a perfect separator v3 puts sources where they belong (16 degrees against
-51) and carries 3.2 times v2's share outside the front, but that share (45%) is more than the
-truth's 31.5%: v3's templates place guitars and pads wider than these generated songs do. With only
-four stems and model-free splitting, v3's overall direction map is the closest to the truth
-(6.6 degrees), yet individual parts are in the wrong place more often than in v2 (67 degrees, for
-example two guitars split by a pan cluster are not matched to the right original). **v3 needs the
-neural cascade to deliver its promise, and the neural cascade has not been run.**
-
-**2. The v2-era proxies.** `scripts/benchmark_spatial.py`, five generated songs, 30 s, means:
-
-| Metric | Better | v1 Lite | v2 Lite | v2 stems, studio | v2 stems, living room | v3 Lite | v3 four stems |
-|---|---|---|---|---|---|---|---|
-| IACC | lower | 0.956 | 0.887 | 0.973 | **0.830** | 1.000 | 0.995 |
-| ITD spread (us) | higher | 96.5 | 184 | 103 | **273** | 11.5 | 28.1 |
-| ILD spread (dB) | higher | 7.19 | 5.96 | 6.46 | **7.60** | 4.82 | 6.30 |
-| Lateral energy | higher | 0.0068 | **0.118** | 0.0094 | 0.0804 | 0.000 | 0.001 |
-| Timbre deviation (dB) | lower | 4.45 | 1.20 | **0.95** | 2.39 | 1.36 | 1.96 |
-| Artifact flags per 30 s | lower | 18.2 | **0** | **0** | **0** | 0.2 | **0** |
-| Bass correlation (< 120 Hz) | higher | 0.999 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
-| Render time, 30 s, 4 vCPU (s), without separation | lower | 2.1 | 4.4 | 10.9 | 11.0 | **1.4** | 1.5 |
-| Guard verdict | | 5 review | 5 pass | 5 pass | 5 pass | 1 review, 4 pass | 5 pass |
-
-**On these proxies v3 scores worse than v2**, and that is what they measure, not a hidden win.
-They reward interaural decorrelation (low IACC, wide ITD and lateral energy), which v2 produced
-by sending every sound through a room. A dry source straight ahead is, correctly, nearly identical
-in both ears, and the generated songs keep the vocal, chords and drums centred, so v3 on a
-centre-heavy mix reads as nearly mono on these numbers. Whether it sounds more outside the head,
-because direction and distance cues do that work instead of room reverberation, is exactly what
-the proxies cannot say and the blind test must. Where v3 does not win, decision 0030 says why.
-
-## Benchmark: v1 and v2 (the earlier table)
-
-Five generated multitrack songs (synthesised drums, bass, chords, a formant voice, ambience; no
-recordings), 30 s each, `scripts/benchmark_spatial.py`, means (decision 0021):
-
-| Metric | Better | v1 Lite | v2 Lite | v2 stems, studio | v2 stems, living room (default) |
-|---|---|---|---|---|---|
-| IACC | lower | 0.956 | 0.887 | 0.973 | **0.830** |
-| ITD spread (us) | higher | 96.5 | 184 | 103 | **273** |
-| ILD spread (dB) | higher | 7.19 | 5.96 | 6.46 | **7.60** |
-| DRR estimate (dB) | lower: more room | 7.19 | 15.4 | 7.53 | **3.09** |
-| Lateral energy | higher | 0.0068 | **0.118** | 0.0094 | 0.0804 |
-| Interaural coherence | lower | 0.949 | **0.419** | 0.965 | 0.759 |
-| Timbre deviation (dB) | lower | 4.45 | 1.20 | **0.95** | 2.39 |
-| Artifact flags per 30 s | lower | 18.2 | **0** | **0** | **0** |
-| Bass correlation (< 120 Hz) | higher | 0.999 | **1.000** | **1.000** | **1.000** |
-| Loudness difference (LU) | lower | 0.046 | **0** | **0** | **0** |
-| Render time, 30 s, 4 vCPU (s) | lower | **1.8** | 4.0 | 8.8 | 8.8 |
-| Guard verdict | | 5 review | 5 pass | 5 pass | 5 pass |
-
-Where v2 does not win, decision 0021 says why (render time; the deliberately dry studio).
-
-## Separation
-
-| Engine | Avg SDR, MUSDB18-HQ test | Size | CPU per 30 s | Status |
-|---|---|---|---|---|
-| htdemucs (teacher fallback) | 9.0 dB (Demucs README) | measured on Kaggle | GPU on the Space | in use |
-| SoundStage Separator | not trained yet | 8.4 MB (fp16 ONNX) | 9.8 s on 4 vCPU | default only once it reaches htdemucs |
-
-MUSDB18-HQ is for research use only; weights trained on it are research weights. The training
-steps for Kaggle's free GPUs are in [`training/README.md`](training/README.md).
+The head filter table (`web/src/lib/core/ku100-horizontal.bin`) is built from the SADIE II
+impulse responses by [`core/tools/make_hrtf_asset.py`](core/tools/make_hrtf_asset.py).
 
 ## Repository layout
 
-| Path | Purpose | Status |
-|---|---|---|
-| [`src/stage/`](src/stage/) | Python reference implementation (the oracle) | active |
-| [`schemas/`](schemas/) | JSON Schemas for the plan, report, run and consent files | active |
-| [`tests/`](tests/) | Unit, property, golden-file and integration tests | active |
-| [`docs/`](docs/) | Specifications, architecture, roadmap, decision records | active |
-| [`experiments/`](experiments/) | Hypotheses, gates and results | active |
-| [`stage-core/`](stage-core/) | Rust real-time core, compiled to WebAssembly | planned |
-| [`tools/hrtf-pack/`](tools/hrtf-pack/) | Builds the measured HRTF pack from SADIE II (on GitHub Actions) | active |
-| [`training/`](training/) | SoundStage Separator training (Kaggle) and export | active |
-| [`web/`](web/) | The web app: library, player, stage view, blind test | active |
-| [`space/`](space/) | Gradio backend for a laptop or a Hugging Face Space | active |
-| [`android/`](android/) | Optional Android client | planned |
-| [`configs/`](configs/) | Genre templates, spaces, guard thresholds | active |
-| [`models/`](models/) | Model and dataset manifest (files are never committed) | active |
-| [`data/`](data/) | Dataset licences (audio is never committed) | active |
-| [`benchmarks/`](benchmarks/) | Reproducible performance measurements | active (Python) |
-| [`examples/`](examples/) | Small runnable examples | planned |
-| [`scripts/`](scripts/) | Processing, rendering, blind-test and test-signal helpers | active |
+| Path | What it is |
+|---|---|
+| [`core/`](core/) | The C++ engine (render, analysis, loudness, FFT, head filters), its tests and the WebAssembly build |
+| [`web/`](web/) | The web tool (Svelte 5, TypeScript, Vite); the engine runs in a worker |
+| [`docs/decisions/`](docs/decisions/) | Why each major choice was made; 0033 covers the engine |
+| [`src/stage/`](src/stage/), [`space/`](space/), [`training/`](training/) | The research pipeline in Python ([`docs/research-pipeline.md`](docs/research-pipeline.md)) |
+| [`tools/`](tools/), [`configs/`](configs/), [`schemas/`](schemas/), [`tests/`](tests/) | Supporting the Python pipeline |
+| [`experiments/`](experiments/), [`benchmarks/`](benchmarks/) | Hypotheses with their pass conditions, and reproducible measurements |
 
-## Quick start
+## The research pipeline
+
+Alongside the tool is a Python package that goes further: it separates a song into parts and
+renders each as an object at its own direction, with a fidelity guard that compares every render
+with the original. It needs a server and is slower. Its status, benchmarks and known issues are in
+[`docs/research-pipeline.md`](docs/research-pipeline.md).
 
 ```bash
-git clone https://github.com/danielomoteshohacks/stage-spatial-audio.git
-cd stage-spatial-audio
-python -m venv .venv
-source .venv/bin/activate          # Windows Git Bash: source .venv/Scripts/activate
 python -m pip install -e ".[dev]"
 ruff check . && pytest -q
 ```
 
-## Documentation
+## Credits and references
 
-- [`docs/specs/`](docs/specs/): the project plan and the technical build specification (version 2)
-- [`docs/architecture.md`](docs/architecture.md): the system and its data contracts
-- [`docs/decisions/`](docs/decisions/): why each major choice was made, and what else was considered
-- [`docs/roadmap.md`](docs/roadmap.md): the five slices
-- [`docs/log.md`](docs/log.md): the build log, with every measurement and limitation
+- Head filters: SADIE II Database, subject D1 (Neumann KU100), The Audio Lab, University of York.
+  C. Armstrong, L. Thresh, D. Murphy and G. Kearney, "A Perceptual Evaluation of Individual and
+  Non-Individual HRTFs: A Case Study of the SADIE II Database", Applied Sciences 8(11), 2029,
+  2018. Copyright 2018 University of York, Apache License 2.0.
+- C. Avendano and J.-M. Jot, "A frequency-domain approach to multichannel upmix", Journal of the
+  Audio Engineering Society 52(7/8), 2004.
+- ITU-R BS.1770-4 (loudness and true peak); EBU Tech 3341 and Tech 3342.
+- R. S. Woodworth and H. Schlosberg, Experimental Psychology, 1954 (the spherical-head delay model).
 
-## Principles
+Every model and dataset used by the Python pipeline is listed with its licence in
+[`models/MANIFEST.md`](models/MANIFEST.md). No audio, models or datasets are committed.
 
-- **True to the record.** Change position, not the performance.
-- **Measured.** Report sample sizes and intervals, including failures.
-- **Light.** Heavy work runs offline; what runs on the device stays small.
-- **Open and clean.** Only audio that is owned or licensed; every model and dataset licence is recorded.
-- **Artist in control.** Spatial processing is opt-in with preview and approval.
-
-## Music, data and licensing policy
-
-- No audio, models or datasets are committed. Manifests record source and licence.
-- Only music that is owned, used with written permission, or openly licensed appears in demos.
-- Spotify audio, previews and API data are **never** used for training, testing or demos.
-- Pretrained model weights are treated as research-only until their licence is confirmed.
-
-## Prior art and acknowledgements
-
-SoundStage builds on established research and says so: panning-index and ambience extraction
-(Avendano and Jot), azimuth discrimination and resynthesis (Barry and colleagues), primary-ambient
-extraction (He, Tan and Gan, and others), stereo position estimation (Kraft and Zolzer), source
-separation models (Demucs, SCNet, RoFormer families), and open head-related transfer function
-datasets (used with attribution).
-
-**Credits.** The default head-related filters are built from the SADIE II Database, subject D1
-(Neumann KU100), The Audio Lab, University of York: C. Armstrong, L. Thresh, D. Murphy and
-G. Kearney, "A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the
-SADIE II Database", Applied Sciences 8(11), 2029, 2018. Copyright 2018 University of York,
-licensed under the Apache License 2.0. Every model and dataset is listed with its licence in
-[`models/MANIFEST.md`](models/MANIFEST.md). Some structures used in commercial binaural virtualisers are
-patented; SoundStage avoids copying them and a freedom-to-operate check is planned before any product claim.
-
-## Contributing
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md). Experiments use the Experiment issue template.
+SoundStage is an independent project, not affiliated with or endorsed by Apple, Dolby or any
+streaming service.
 
 ## Licence
 
-Code is licensed under [Apache-2.0](LICENSE). Models and datasets keep their own licences.
+Code is licensed under [Apache-2.0](LICENSE). The head filter data keeps its own licence (Apache
+2.0, University of York).

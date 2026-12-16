@@ -6,6 +6,19 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- SoundStage is now an in-browser tool for rendering stereo to binaural and measuring the result
+  (decision 0033). The web page runs a C++ engine compiled to WebAssembly in a worker: no server,
+  no upload, offline after one visit. Exports 24-bit and float WAV and a JSON report.
+- The head filter table for the browser has its interaural delays fitted to the measured onsets;
+  the delays in `hrtf-pack-v1` are wrong for most directions (still used by the Python server).
+- The streaming catalogue, calibration game, blind test and stems screens are removed from the
+  web app. The Python pipeline is documented in `docs/research-pipeline.md`.
+- `stage-core/` (a placeholder for a Rust core) is replaced by `core/`.
+
+### Fixed
+- The live page tried to reach a server at 127.0.0.1 (#16).
+
 ### Added
 - Repository structure, documentation, decision records, JSON schemas, tests and CI.
 - Lite renderer (`stage.render.render_stereo`) and `scripts/render_clip.py` for headphone A/B clips.

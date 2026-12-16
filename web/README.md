@@ -1,75 +1,45 @@
 # web
 
-SoundStage in the browser: drop a song, watch it being built, then listen to the original and the
-spatial render in perfect sync, move the parts around you, and keep renders on your phone.
-Svelte 5, Vite and TypeScript, mobile first (designed at 412 CSS px, a Galaxy S21 FE). The brand is
-documented in [`BRAND.md`](BRAND.md); the product decisions in
-[decision 0020](../docs/decisions/0020-product.md).
-
-## What it does
-
-- Home: drop zone, quick (no separation) option, the space, and renders kept on this device
-  (IndexedDB) so replaying one never downloads anything.
-- Now Playing: cover art read from the file's own tags with colours taken from it, the
-  Original/Spatial switch (sample-locked, 30 ms cross-fade), waveform with seek and loop,
-  Space, Character, Motion and Genre applied through `/rerender` (no upload), solo and mute
-  per part, the fidelity guard's verdict, downloads.
-- The stage view (loaded on demand): every part around your head, moving with the music;
-  drag one, raise it, re-render.
-- Feel: vibration on the kick (Android); Media Session controls; installable (PWA); keyboard:
-  Space, S, arrows, [ and ], L.
-- Blind test (loaded on demand): A/B/C in random order, loudness-matched, CSV export.
+The SoundStage tool in the browser: choose a stereo file or a test signal, hear the original and
+the binaural render switched sample-locked, adjust the render, compare the measurements, export.
+Svelte 5, TypeScript and Vite. The render and the measurements come from the C++ engine in
+[`../core`](../core), compiled to WebAssembly and run in a worker; nothing is uploaded and there is
+no server. Decision [0033](../docs/decisions/0033-in-browser-engine.md) explains why.
 
 ## Develop
 
 ```bash
-cd web
 npm ci
-npm run dev            # http://localhost:5173, backend default http://127.0.0.1:7860
+npm run dev        # http://localhost:5173
 ```
 
-Start the backend in another terminal from the repository root: `python space/app.py`.
+The compiled engine (`src/lib/core/soundstage.wasm`) and the head filter table
+(`src/lib/core/ku100-horizontal.bin`) are committed, so the page builds without LLVM. After
+changing anything in `core/`, run `../core/build.sh`.
 
-To test on a phone on the same Wi-Fi, serve both on the network and open the page over http:
+## Check
 
 ```bash
-GRADIO_SERVER_NAME=0.0.0.0 python space/app.py   # terminal 1, repository root
-npm run dev -- --host                            # terminal 2, in web/
+npm run check      # svelte-check, warnings fail
+npm run lint
+npm test           # vitest: the WebAssembly engine end to end, WAV, fold-down, signals
+npm run build
+npm run size       # first load at most 250 KB gzipped, fonts included
+node e2e/workbench.mjs          # Chromium, desktop and phone (needs the playwright package)
+CHROME_PATH=/path/to/chrome npm run lighthouse
 ```
 
-Open the "Network" address Vite prints on the phone, and set the backend (top right) to
-`http://<laptop IP>:7860`. An https page (such as the deployed site) cannot call an http backend
-on your network; with the deployed site, use the Space as the backend.
+## Layout
 
-## Checks
-
-```bash
-npm run check   # svelte-check and TypeScript, warnings fail
-npm run lint    # ESLint
-npm test        # unit tests (Vitest) for the API client, player maths, labels and settings
-npm run build   # production build into dist/
-npm run size    # fails if the first load (fonts included) is over 250 KB gzipped
-npm run lighthouse  # mobile Lighthouse; fails under 0.9 for performance or accessibility
-```
-
-## Configuration
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `VITE_BACKEND_URL` | `http://127.0.0.1:7860` | Backend used until the visitor saves another one |
-
-Copy `.env.example` to `.env.local` to change it locally.
-
-## Deploy on Cloudflare Pages
-
-Create a Pages project connected to this repository with:
-
-| Setting | Value |
+| Path | What it is |
 |---|---|
-| Root directory | `web` |
-| Build command | `npm run build` |
-| Build output directory | `dist` |
-| Environment variable | `VITE_BACKEND_URL` = your Space, for example `https://<user>-<space>.hf.space` |
-| Node version | 20 or later (set `NODE_VERSION` = `22` if the default is older) |
+| `src/App.svelte` | The page: input, listen, measurements, render controls |
+| `src/lib/core/` | The engine wrapper (`core.ts`), the worker and its client, settings, analysis parsing |
+| `src/lib/wav.ts` | WAV reader (PCM 8 to 32-bit, float 32 and 64, EXTENSIBLE, RF64) and writer (24-bit with TPDF dither, float) |
+| `src/lib/audio.ts` | Reading a file: WAV directly, anything else through the browser's decoder; fold-down to stereo |
+| `src/lib/signals.ts` | The generated test signals |
+| `src/lib/engine.ts` | Sample-locked A/B playback |
+| `src/components/` | Waveform, stage diagram, band charts, controls, measurement tables |
+| `public/sw.js` | Service worker: the page and the engine work offline after one visit |
 
-`public/_headers` gives the hashed assets a long cache life and keeps `index.html` fresh.
+The colours and type are described in [`BRAND.md`](BRAND.md).

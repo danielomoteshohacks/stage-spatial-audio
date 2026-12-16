@@ -1,6 +1,6 @@
 # 0002. Rust real-time core with a Python reference as the oracle
 
-- Status: accepted
+- Status: superseded by 0033 for the browser engine
 
 ## Context
 The part that runs on a listener's device must be small, fast and portable.
