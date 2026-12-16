@@ -33,7 +33,8 @@
     {#if !compact}<span class="faint">or choose one: WAV, FLAC, MP3, Ogg, Opus or M4A, up to 15 minutes. It stays on this device.</span>{/if}
   </span>
 </button>
-<input bind:this={input} class="sr-only" type="file" accept={[...ACCEPT, "audio/*"].join(",")} tabindex="-1" aria-hidden="true"
+<!-- hidden, not visually hidden: the button above is the control, so this stays out of the tab order and the accessibility tree. -->
+<input bind:this={input} hidden type="file" accept={[...ACCEPT, "audio/*"].join(",")}
   onchange={(e) => {
     const el = e.currentTarget as HTMLInputElement;
     const f = el.files?.[0];
