@@ -51,8 +51,13 @@
     { label: "Samples at full scale", hint: "both channels", get: (a) => a.clipped, digits: 0 },
   ];
 
+  // Mean power of the two channels per band. A band with no level stays non-finite, so the
+  // chart leaves a gap rather than drawing a floor value as if it were measured.
   const power = (l: number[], r: number[]) =>
-    l.map((v, i) => 10 * Math.log10((10 ** (v / 10) + 10 ** (r[i] / 10)) / 2 + 1e-30));
+    l.map((v, i) => {
+      const p = (10 ** (v / 10) + 10 ** (r[i] / 10)) / 2;
+      return p > 0 ? 10 * Math.log10(p) : NaN;
+    });
   const levelBefore = $derived(power(before.levelL, before.levelR));
   const levelAfter = $derived(after ? power(after.levelL, after.levelR) : []);
   // Band levels relative to the original's loudest band, so the chart reads as a balance.
@@ -111,7 +116,7 @@
   />
   <BandChart
     title="Coherence between the channels"
-    unit="0 to 1"
+    unit="(1 means identical)"
     fc={before.fc}
     yMin={0}
     yMax={1}

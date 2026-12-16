@@ -159,3 +159,15 @@ describe("time differences", () => {
     expect(after.itdHist).toHaveLength(33);
   });
 });
+
+describe("bands", () => {
+  it("measures every third-octave band at 44.1 and 48 kHz, the 25 Hz band included", async () => {
+    const core = await Core.create(module, table);
+    for (const rate of [44100, 48000]) {
+      const s = pinkCentre(rate);
+      const a = core.analyse(s.left, s.right, rate);
+      expect(a.fc[0]).toBeCloseTo(24.8, 0);
+      for (const v of [...a.levelL, ...a.ild, ...a.coherence]) expect(Number.isFinite(v)).toBe(true);
+    }
+  });
+});

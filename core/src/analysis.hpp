@@ -202,14 +202,25 @@ inline bool analyse(const float* l, const float* r, long n, double rate, Analysi
     double fc = 1000.0 * pow_(2.0, i / 3.0);
     if (fc > 0.45 * rate) break;
     double lo = fc * pow_(2.0, -1.0 / 6.0), hi = fc * pow_(2.0, 1.0 / 6.0);
-    double bl = 0, br = 0, bre = 0, bim = 0, bm = 0, bs = 0;
-    for (int k = 0; k < NB; ++k) {
-      double f = (double)k * rate / N;
-      if (f < lo || f >= hi) continue;
-      bl += pL[k]; br += pR[k]; bre += cre[k]; bim += cim[k];
+    double bl = 0, br = 0, bre = 0, bim = 0, bm = 0, bs = 0, wsum = 0;
+    // Each bin stands for the span df wide around its centre and counts in proportion to how
+    // much of that span lies in the band. Below about 40 Hz a third-octave is narrower than a
+    // bin (11.7 Hz at 48 kHz), and counting whole bins by their centre left the 25 or 31.5 Hz
+    // band with no bin at all, depending on the rate.
+    const double df = rate / N;
+    int k0 = (int)(lo / df) - 1, k1 = (int)(hi / df) + 2;
+    if (k0 < 0) k0 = 0;
+    if (k1 > NB) k1 = NB;
+    for (int k = k0; k < k1; ++k) {
+      double f = (double)k * df;
+      double w = (min_(hi, f + 0.5 * df) - max_(lo, f - 0.5 * df)) / df;
+      if (w <= 0) continue;
+      if (w > 1) w = 1;
+      wsum += w;
+      bl += w * pL[k]; br += w * pR[k]; bre += w * cre[k]; bim += w * cim[k];
       // |L + R|^2 = |L|^2 + |R|^2 + 2 Re(L conj R), and Re(R conj L) = Re(L conj R).
-      bm += 0.25 * (pL[k] + pR[k] + 2.0 * cre[k]);
-      bs += 0.25 * (pL[k] + pR[k] - 2.0 * cre[k]);
+      bm += 0.25 * w * (pL[k] + pR[k] + 2.0 * cre[k]);
+      bs += 0.25 * w * (pL[k] + pR[k] - 2.0 * cre[k]);
     }
     // Levels relative to a full-scale sine filling the band: the window's power gain and the
     // frame count are divided out so a level reads as dBFS power.
@@ -222,6 +233,13 @@ inline bool analyse(const float* l, const float* r, long n, double rate, Analysi
     a->level_side[nb] = db_or_floor(bs * norm);
     a->ild[nb] = (bl > 1e-30 && br > 1e-30) ? (float)power_to_db(bl / br) : 0.0f;
     a->coherence[nb] = (bl > 1e-30 && br > 1e-30) ? (float)((bre * bre + bim * bim) / (bl * br)) : 0.0f;
+    // A band no bin reaches (none with the weighting above, kept as a guard) reads NaN, "not
+    // measured", rather than a level of nothing and a difference of 0.
+    if (wsum <= 0) {
+      const float nan = __builtin_nanf("");
+      a->level_l[nb] = a->level_r[nb] = a->level_mid[nb] = a->level_side[nb] = nan;
+      a->ild[nb] = a->coherence[nb] = nan;
+    }
     ++nb;
   }
   a->bands = (float)nb;

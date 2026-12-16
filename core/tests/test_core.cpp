@@ -435,6 +435,16 @@ static void test_analysis() {
   while (k < (int)a.bands && std::fabs(a.fc[k] - 1000.0) > 1.0) ++k;
   CHECK(k < (int)a.bands && std::fabs(a.level_l[k] + 23.01) < 0.5, "1 kHz band level %.2f dB (power of a -20 dBFS sine: -23.01)", a.level_l[k]);
   CHECK(std::fabs(a.ild[k] - 6.0206) < 0.05 && a.coherence[k] > 0.999, "ILD %.3f coherence %.4f", a.ild[k], a.coherence[k]);
+  // Every band is measured at every rate, the lowest (25 Hz, narrower than one bin) included,
+  // with a real level.
+  for (double rate : {8000.0, 44100.0, 48000.0, 96000.0}) {
+    auto p = pink(n, 0.5), q = pink(n, 0.5);
+    ss::Analysis b = analyse(p, q, rate);
+    int bad = 0;
+    for (int i = 0; i < (int)b.bands; ++i)
+      if (!std::isfinite(b.level_l[i]) || !std::isfinite(b.ild[i]) || !std::isfinite(b.coherence[i]) || b.level_l[i] < -150) ++bad;
+    CHECK(b.bands > 0 && bad == 0, "%.0f Hz: %d of %d bands not measured", rate, bad, (int)b.bands);
+  }
 
   // Short-term ITD. Level panning has no time difference; a 12-sample delay (0.25 ms) lands in
   // the 0.25 ms bin; independent channels have no coherent frames.

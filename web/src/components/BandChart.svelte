@@ -53,7 +53,9 @@
   const summary = $derived(
     `${title}. ` + series.map((s) => {
       const fin = s.values.filter(Number.isFinite);
-      return fin.length ? `${s.label}: ${Math.min(...fin).toFixed(1)} to ${Math.max(...fin).toFixed(1)} ${unit}` : `${s.label}: no data`;
+      // Described as drawn: a value off the chart reads "below" or "above" its edge.
+      const say = (v: number) => (v < range.lo ? `below ${range.lo}` : v > range.hi ? `above ${range.hi}` : v.toFixed(1));
+      return fin.length ? `${s.label}: ${say(Math.min(...fin))} to ${say(Math.max(...fin))} ${unit}` : `${s.label}: no data`;
     }).join("; "),
   );
 </script>
