@@ -1,7 +1,7 @@
 // End-to-end run of the built page in real Chromium: what a visitor does, on a desktop and on a
 // phone profile, plus the awkward cases. Run after `npm run build`:
 //   node e2e/workbench.mjs [--out dir]
-// Needs the `playwright` package and its Chromium. Writes results.json and screenshots to --out
+// Needs the `playwright` package, and either its Chromium or CHROME_PATH set to a Chrome. Writes results.json and screenshots to --out
 // (default e2e-out) and exits non-zero if any check fails. Inputs are generated here: no fixtures.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -116,7 +116,11 @@ for (let i = 0; i < 60; i++) {
   }
 }
 
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+// CHROME_PATH runs an installed Chrome (as Lighthouse does in CI); otherwise Playwright's Chromium.
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH || undefined,
+  args: ["--autoplay-policy=no-user-gesture-required"],
+});
 const PHONE = { width: 412, height: 915 };
 const DESKTOP = { width: 1440, height: 900 };
 

@@ -107,9 +107,10 @@ jobs:
       - name: Size budget (first load at most 250 KB gzipped, fonts included)
         run: npm run size
       - name: Browser tests (Chromium, desktop and phone, files, exports, long files, offline)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
         run: |
           npm i --no-save --no-audit --no-fund playwright@1.57.0
-          npx playwright install --with-deps chromium
           node e2e/workbench.mjs --out e2e-out
       - name: Keep the browser test results
         if: always()
