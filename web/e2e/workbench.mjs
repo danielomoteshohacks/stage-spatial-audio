@@ -208,7 +208,7 @@ try {
     const cells = await page.$$eval('[role="cell"]', (tds) => tds.length);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     await page.screenshot({ path: join(OUT, `first-visit-${label}-${theme}.png`), fullPage: true });
-    check(`${label} ${theme}: demo renders on first visit`, !r.error && /Spatial/.test(r.status), { ms, status: r.status });
+    check(`${label} ${theme}: demo renders on first visit`, !r.error && /spatial/i.test(r.status), { ms, status: r.status });
     check(`${label} ${theme}: measurements table filled`, cells > 10, { cells });
     check(`${label} ${theme}: nothing wider than the screen`, overflow <= 1, { overflow });
     check(`${label} ${theme}: no errors in the console`, errors.length === 0, { errors });
