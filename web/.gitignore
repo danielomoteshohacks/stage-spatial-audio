@@ -2,3 +2,4 @@ node_modules/
 dist/
 .env.local
 lighthouse-report*.json
+e2e-out/

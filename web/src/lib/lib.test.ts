@@ -145,3 +145,18 @@ describe("player maths and formatting", () => {
     expect(Array.from(normalisePeaks(new Float32Array([0, 0])))).toEqual([0, 0]);
   });
 });
+
+describe("input checks", () => {
+  it("tells a float over from a clipped master", async () => {
+    const { inspect } = await import("./audio");
+    const over = new Float32Array([0, 2, -0.5]);
+    expect(inspect(over, over)[0]).toMatch(/6\.0 dB above full scale/);
+    const pinned = new Float32Array(100).fill(1);
+    expect(inspect(pinned, pinned)[0]).toMatch(/200 samples at full scale/);
+    expect(inspect(new Float32Array(4), new Float32Array(4))).toEqual(["The file is silent."]);
+  });
+  it("refuses a WAV with a header and no audio", () => {
+    const empty = encodeWav(new Float32Array(0), new Float32Array(0), 48000);
+    return empty.arrayBuffer().then((b) => expect(() => decodeWav(b)).toThrow(/no audio/));
+  });
+});

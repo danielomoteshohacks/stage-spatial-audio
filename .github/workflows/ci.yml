@@ -60,6 +60,29 @@ jobs:
       - name: Separator and cascade loader tests (overfit gate, ONNX parity, resume, tiny MSST checkpoint)
         run: pytest -q tests/separation tests/unit/test_cascade_neural.py
 
+  core:
+    # The C++ engine: native unit tests under the address and undefined-behaviour sanitizers, then a
+    # fresh WebAssembly build checked under Node (loads with no imports, places a source, timing).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Install LLVM (clang and wasm-ld)
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang-18 lld-18
+      - name: Unit tests (native, sanitizers)
+        run: CXX=clang++-18 ./core/test.sh
+      - name: Build WebAssembly
+        run: |
+          cp web/src/lib/core/soundstage.wasm "$RUNNER_TEMP/committed.wasm"
+          PATH="/usr/lib/llvm-18/bin:$PATH" ./core/build.sh
+          # The page ships the committed module; say so if this build differs from it.
+          cmp -s web/src/lib/core/soundstage.wasm "$RUNNER_TEMP/committed.wasm" \
+            || echo "::warning::core/ was changed without rebuilding web/src/lib/core/soundstage.wasm (run core/build.sh)"
+      - name: WebAssembly checks
+        run: node core/tests/wasm_check.mjs
+
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -83,6 +106,17 @@ jobs:
         run: npm run build
       - name: Size budget (first load at most 250 KB gzipped, fonts included)
         run: npm run size
+      - name: Browser tests (Chromium, desktop and phone, files, exports, long files, offline)
+        run: |
+          npm i --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+          node e2e/workbench.mjs --out e2e-out
+      - name: Keep the browser test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: web/e2e-out
       - name: Lighthouse, mobile (performance and accessibility at least 90)
         env:
           CHROME_PATH: /usr/bin/google-chrome

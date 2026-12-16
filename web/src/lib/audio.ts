@@ -93,18 +93,22 @@ export async function readFile(file: File, decode: (bytes: ArrayBuffer) => Promi
   };
 }
 
-/** Facts worth a warning before rendering: silence, clipping already in the file. */
+/** Facts worth a warning before rendering: silence, clipping already in the file, float overs. */
 export function inspect(left: Float32Array, right: Float32Array): string[] {
-  let peak = 0, clipped = 0;
+  let peak = 0, atFull = 0;
   for (let i = 0; i < left.length; i++) {
     const a = Math.abs(left[i]), b = Math.abs(right[i]);
     if (a > peak) peak = a;
     if (b > peak) peak = b;
-    if (a >= 0.9999) clipped++;
-    if (b >= 0.9999) clipped++;
+    // Samples pinned at full scale (but not above it) are the mark of a clipped master.
+    if (a >= 0.9999 && a <= 1.0001) atFull++;
+    if (b >= 0.9999 && b <= 1.0001) atFull++;
   }
   const out: string[] = [];
   if (peak === 0) out.push("The file is silent.");
-  else if (clipped > 64) out.push(`The file already has ${clipped.toLocaleString("en")} samples at full scale, so it was probably clipped before it reached SoundStage.`);
+  else if (peak > 1.0001)
+    // Only float files can hold this. Nothing is lost: the render is limited to the ceiling.
+    out.push(`The file peaks ${(20 * Math.log10(peak)).toFixed(1)} dB above full scale (a float file can). The render is brought under the ceiling; a fixed-point export of the original would clip.`);
+  else if (atFull > 64) out.push(`The file already has ${atFull.toLocaleString("en")} samples at full scale, so it was probably clipped before it reached SoundStage.`);
   return out;
 }

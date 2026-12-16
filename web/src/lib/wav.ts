@@ -68,6 +68,7 @@ export function decodeWav(bytes: ArrayBuffer): Pcm {
   const bytesPer = bits / 8;
   const frameBytes = Math.max(align, bytesPer * channels);
   const frames = Math.floor(dataLen / frameBytes);
+  if (frames === 0) throw new WavError("The WAV file has a header but no audio in it.");
   const out = Array.from({ length: channels }, () => new Float32Array(frames));
   for (let c = 0; c < channels; c++) {
     const ch = out[c];

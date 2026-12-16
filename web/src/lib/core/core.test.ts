@@ -1,3 +1,4 @@
+/// <reference types="node" />
 // The shipped WebAssembly engine, driven through the same wrapper the worker uses, on the same
 // test signals the page offers. These run the real module under Node, not a mock.
 import { readFileSync } from "node:fs";
