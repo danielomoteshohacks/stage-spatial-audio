@@ -4,7 +4,15 @@ import { clampLoop, positionAt, stemGains } from "./engine";
 import { formatPrecise, formatTime } from "./format";
 import { orderProfiles, profileInfo, widthLabel } from "./labels";
 import { computePeaks, normalisePeaks } from "./peaks";
-import { loadBackendUrl, normaliseBackendUrl, saveBackendUrl, type KeyValueStore } from "./settings";
+import {
+  defaultBackend,
+  loadBackendUrl,
+  normaliseBackendUrl,
+  PUBLIC_BACKEND,
+  saveBackendUrl,
+  usableOnPage,
+  type KeyValueStore,
+} from "./settings";
 
 function memoryStore(): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -31,6 +39,23 @@ describe("settings", () => {
     expect(loadBackendUrl(store)).toBe("http://10.0.0.5:7860");
     saveBackendUrl("http://127.0.0.1:7860", store);
     expect(store.data.size).toBe(0);
+  });
+
+  it("never defaults a production build to the visitor's own machine", () => {
+    expect(defaultBackend(undefined, true)).toBe(PUBLIC_BACKEND);
+    expect(defaultBackend("  ", true)).toBe(PUBLIC_BACKEND);
+    expect(defaultBackend(undefined, false)).toBe("http://127.0.0.1:7860");
+    expect(defaultBackend("https://x-y.hf.space", true)).toBe("https://x-y.hf.space");
+  });
+
+  it("replaces a local backend on a page served from the internet", () => {
+    expect(usableOnPage("http://127.0.0.1:7860", "soundstage-phi.vercel.app")).toBe(PUBLIC_BACKEND);
+    expect(usableOnPage("http://localhost:7860", "example.org")).toBe(PUBLIC_BACKEND);
+    expect(usableOnPage("http://127.0.0.1:7860", "localhost")).toBe("http://127.0.0.1:7860");
+    expect(usableOnPage("http://192.168.1.20:7860", "soundstage-phi.vercel.app")).toBe("http://192.168.1.20:7860");
+    const store = memoryStore();
+    store.setItem("soundstage.backendUrl", "http://127.0.0.1:7860");
+    expect(loadBackendUrl(store, "soundstage-phi.vercel.app")).toBe(PUBLIC_BACKEND);
   });
 
   it("ignores a corrupt saved value", () => {
