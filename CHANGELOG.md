@@ -22,6 +22,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 - The live page tried to reach a server at 127.0.0.1 (#16).
+- Third-octave bands below about 40 Hz could hold no FFT bin and read as silent; bins now count
+  by their overlap with each band.
+- A visitor with a dark system briefly saw the dark theme before the page settled on light, and
+  the theme button could offer the theme already on screen.
 
 ### Added
 - Repository structure, documentation, decision records, JSON schemas, tests and CI.

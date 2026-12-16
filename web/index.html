@@ -11,11 +11,13 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>SoundStage: stereo to binaural in the browser</title>
     <script>
-      // Set the theme before the first paint, so a dark-mode listener never sees a flash of light.
+      // Set the theme before the first paint, by the same rule as src/lib/theme.ts (light unless
+      // dark was chosen, or "system" was chosen and the system is dark), so nobody sees a flash of
+      // the other theme when the app starts.
       try {
         var q = location.search.match(/theme=(dark|light)/), c = localStorage.getItem("soundstage.theme");
-        document.documentElement.dataset.theme = q ? q[1] : c === "dark" || c === "light" ? c
-          : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = q ? q[1] : c === "dark" ? "dark"
+          : c === "system" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       } catch (e) {}
     </script>
   </head>

@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/danielomoteshohacks/stage-spatial-audio/actions/workflows/ci.yml/badge.svg)](https://github.com/danielomoteshohacks/stage-spatial-audio/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
-![Engine](https://img.shields.io/badge/engine-C%2B%2B17%20to%20WebAssembly%2C%2054%20KB-1FC8B4.svg)
+![Engine](https://img.shields.io/badge/engine-C%2B%2B17%20to%20WebAssembly%2C%2058%20KB-1FC8B4.svg)
 
 **Open it:** <https://soundstage-phi.vercel.app> (with headphones on)
 
@@ -94,6 +94,11 @@ runs in a worker, so the page stays responsive while it works. A four-minute son
 
 The head filter at the current stage angle is drawn as well, so you can see what each ear receives.
 
+![The measurement charts for the demo, original and render](docs/screens/workbench-charts-dark.png)
+
+The demo groove above: the render keeps the record's level, width and coherence band by band, while
+the time differences spread out as sources off to the side reach the far ear later.
+
 ## Tests
 
 | Suite | What it checks |
@@ -101,7 +106,7 @@ The head filter at the current stage angle is drawn as well, so you can see what
 | `core/test.sh`: 109 native checks under ASan and UBSan | Maths approximations; FFT against a direct transform and round trip; loudness of reference sines and the Tech 3342 range case; true peak of an inter-sample peak; the limiter's ceiling; the head filters' delays against the model, level differences and left-right symmetry; the bass bypass; a mono record rendered unchanged; placement by level and by time; loudness, true peak and width after rendering; silence, DC, one sample, full-scale squares, out-of-range settings; the analysis on known signals (polarity, delay, fractional delay, band levels, short-term time differences at 8 to 192 kHz, every band measured at 8 to 96 kHz); speed |
 | `core/tests/wasm_check.mjs` | The built module loads with no imports, places a source, and how fast it runs |
 | `web`: vitest, 40 tests | The shipped WebAssembly module end to end at 44.1, 48 and 96 kHz; WAV reading (8 to 32-bit, float, EXTENSIBLE, cut short) and writing; fold-down from mono and 5.1; the test signals; that a level-panned walk gains time differences after the render |
-| `web/e2e/workbench.mjs` in Chrome, 53 checks | The built page on desktop and phone: first visit in both themes; fifteen kinds of input (16, 24-bit and float WAV at 22 to 96 kHz, mono, 5.1, a float file 4 dB over full scale, silence, one sample, MP3, FLAC, Ogg, AAC, Opus) and three damaged ones; exports checked byte by byte; rapid control changes; 10 and 15 minute files (about 27x real time on a CI runner); a phone with a 4x slower CPU on slow 4G; offline; keyboard only |
+| `web/e2e/workbench.mjs` in Chrome, 57 checks | The built page on desktop and phone: first visit in both themes; fifteen kinds of input (16, 24-bit and float WAV at 22 to 96 kHz, mono, 5.1, a float file 4 dB over full scale, silence, one sample, MP3, FLAC, Ogg, AAC, Opus) and three damaged ones; exports checked byte by byte; rapid control changes; 10 and 15 minute files (about 27x real time on a CI runner); a phone with a 4x slower CPU on slow 4G; offline; keyboard only; the theme (light by default with no flash of dark, the toggle, a kept choice) |
 | Lighthouse (mobile, both themes) | Performance and accessibility at least 0.9; the last run scored 0.98 and 1.00 |
 
 Not yet done: a controlled listening test. The measurements show the render keeps the loudness,

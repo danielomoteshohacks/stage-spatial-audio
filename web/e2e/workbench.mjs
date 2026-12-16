@@ -201,7 +201,8 @@ try {
   for (const [label, size, theme] of [["desktop", DESKTOP, "light"], ["phone", PHONE, "dark"], ["desktop", DESKTOP, "dark"], ["phone", PHONE, "light"]]) {
     const { ctx, page, errors } = await open(size, theme);
     const t0 = Date.now();
-    await page.goto(base);
+    // Light is the default even on a dark system, so the dark runs ask for it in the address.
+    await page.goto(theme === "dark" ? `${base}?theme=dark` : base);
     const r = await settle(page);
     const ms = Date.now() - t0;
     await sleep(300);
@@ -365,6 +366,38 @@ try {
     }
     check("keyboard: controls reachable with Tab", seen.size >= 12, { reached: seen.size });
     check("keyboard: focus visible on everything reached", hidden.length === 0, { hidden: [...new Set(hidden)] });
+    await ctx.close();
+  }
+
+  // 9. Theme: light on a dark system until chosen, no flash before the app starts, a toggle that
+  // names what it will do, and a choice that survives a reload.
+  {
+    const { ctx, page, errors } = await open(DESKTOP, "dark");
+    await page.addInitScript(() => {
+      // Record every theme the page shows, from the first paint on.
+      window.__themes = [];
+      new MutationObserver(() => window.__themes.push(document.documentElement.dataset.theme)).observe(document, {
+        attributes: true,
+        subtree: true,
+        attributeFilter: ["data-theme"],
+      });
+    });
+    await page.goto(base);
+    await settle(page);
+    const first = await page.evaluate(() => ({ themes: window.__themes, label: document.querySelector('button[aria-label*="theme"]')?.getAttribute("aria-label") }));
+    check("theme: light on a dark system, with no flash of dark", first.themes.every((t) => t === "light") && /dark/.test(first.label ?? ""), first);
+    await page.goto(`${base}?theme=dark`);
+    await settle(page);
+    const forced = await page.getAttribute('button[aria-label*="theme"]', "aria-label");
+    await page.click('button[aria-label*="theme"]');
+    const after = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, search: location.search, label: document.querySelector('button[aria-label*="theme"]')?.getAttribute("aria-label") }));
+    check("theme: the toggle names the other theme and switches to it", forced === "Use the light theme" && after.theme === "light" && after.search === "" && after.label === "Use the dark theme", { forced, ...after });
+    await page.click('button[aria-label*="theme"]');
+    await page.reload();
+    await settle(page);
+    const kept = await page.evaluate(() => document.documentElement.dataset.theme);
+    check("theme: a chosen dark theme is kept across a reload", kept === "dark", { kept });
+    check("theme: no errors in the console", errors.length === 0, { errors });
     await ctx.close();
   }
 } catch (e) {

@@ -41,7 +41,7 @@ contrast of at least 4.5:1, reduced motion honoured.
 - Lighthouse mobile, median of 3: performance 0.98 light and 0.99 dark; accessibility 1.00;
   best practices 0.96 (`web/scripts/lighthouse.mjs`).
 - Mid-range Android profile (4x CPU, slow 4G): FCP 456 ms, LCP 732 ms, TBT 52 ms, 105 KB.
-- Screenshots of every screen in both themes, phone and desktop, are in `docs/screens/` (52 images),
+- Screenshots of every screen in both themes, phone and desktop, were in `docs/screens/` (52 images; removed with decision 0033, still in the history),
   produced by `web/e2e/screens.mjs` against a mock backend that replays real renderer output.
 - 47 unit tests cover the stream scheduler (segment starts, gaps, trimming), scene geometry,
   calibration scoring and the theme helpers.

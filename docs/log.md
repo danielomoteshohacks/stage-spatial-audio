@@ -702,3 +702,61 @@ listening test were unreachable on a phone and the "credits" screenshot was the 
 Credits is now the fifth tab. The listening test also opened with the original alone after a
 streamed render, because the whole render was never decoded into a buffer; it is now decoded from
 the saved FLAC and the test needs two letters. The pickers had no styles. docs/screens has 52 images.
+
+## 2026-12-16: the workbench, an in-browser engine (decision 0033)
+
+### Done
+
+- **Live page fixed first** (#16): the deployed build called a server at 127.0.0.1, so every
+  visitor saw a loading error.
+- **Engine.** `core/`: about 1,500 lines of freestanding C++17 (no C library, no exceptions)
+  compiled to a 58 KB WebAssembly module with no imports. STFT upmix after Avendano and Jot,
+  zero-phase bass bypass, SADIE II KU100 head filters rebuilt as minimum-phase with a Woodworth
+  delay fitted to the measured onsets (radius 9.32 cm), a two-pass width and tone match,
+  BS.1770-4 loudness match and a true-peak limiter. The same file builds natively for the tests.
+- **Page.** `web/` is one page: input, listen (A/B without losing the place), render controls
+  with a stage diagram, measurements with charts, exports (24-bit WAV, float WAV, JSON report).
+  Decoding, rendering and measuring run in a worker; nothing is uploaded; offline after one visit.
+  The streaming catalogue, calibration game, blind test and stems screens are gone from the web
+  app; the Python pipeline is described in `docs/research-pipeline.md`.
+- **A measure for what the head adds.** The whole-song measures (correlation, IACC, side/mid)
+  stay close to the record because the width match holds side/mid per band. A short-term ITD
+  (93 ms frames, 200 Hz to 1.6 kHz, peak within 1 ms, energy-weighted) shows the change: the pan
+  walk goes from 0 to about 0.5 ms spread, the demo groove from 79 to 132 µs.
+
+### Measured
+
+- `core/test.sh`: 109 checks pass under ASan and UBSan. Native -O2, 4 minutes at 48 kHz: render
+  4.5 s (53x real time), analysis 1.1 s. The module under Node: analysis of 4 minutes 2.8 s.
+- vitest: 40 tests. Browser run on CI (Chrome, `web/e2e/workbench.mjs`): 57 checks pass,
+  including MP3, FLAC, Ogg, AAC and Opus through Chrome's decoder, a 15-minute file in 33.5 s
+  (27x real time), a phone at 4x CPU slowdown on slow 4G (heading at 2.0 s, demo rendered at
+  3.9 s) and an offline second visit.
+- Lighthouse, mobile, median of three: performance 0.98 in both themes (0.73 before the test
+  signals moved into the worker), accessibility 1.00, best practices 1.00. First load 132 KB
+  gzipped.
+
+### What went wrong and how it was fixed
+
+- The first preview showed no change between original and render in any whole-song number,
+  which reads as "it does nothing". Hence the ITD measure, and copy that says why IACC stays put.
+- The 25 Hz band (44.1 kHz) or the 31.5 Hz band (48 kHz) held no FFT bin and was drawn at
+  -275 dB; bins now count by overlap with the band.
+- Generating the demo groove on the page's thread cost about 2 s of blocking on a phone.
+- Chrome exposed the hidden file input as an unnamed button; it is now `hidden`.
+- The pre-paint theme script followed a dark system while the app defaulted to light, so a
+  dark-system visitor saw dark for a moment and then light; and on a `?theme=dark` visit the toggle
+  still offered "dark". Both now follow one rule, and the toggle reads the theme on screen.
+- The `hrtf-pack-v1` interaural delays are wrong for most directions. The browser engine uses its
+  own fitted table; the Python server still reads the pack.
+
+### Not done
+
+- No listening test: nobody has heard the render against the original on headphones for this
+  change. No real phone; the phone results are Chrome's emulation.
+- The server's HRTF pack still has the wrong delays.
+
+### Next, owner
+
+Listen to the demo groove and a few of your own mixes on headphones, A/B with the B key, and note
+where the image sits; that is the test the numbers cannot do.

@@ -19,12 +19,16 @@
   import { formatTime } from "./lib/format";
   import { computePeaks, normalisePeaks } from "./lib/peaks";
   import { SIGNALS, type Cue } from "./lib/signals";
-  import { initTheme, loadChoice, resolveTheme, saveChoice, type ThemeChoice } from "./lib/theme";
+  import { initTheme, loadChoice, saveChoice, type Theme, type ThemeChoice } from "./lib/theme";
   import { encodeWav } from "./lib/wav";
 
   const engine = createEngine();
 
   let theme: ThemeChoice = $state(loadChoice());
+  // The theme on screen, which the toggle labels itself by. It can differ from `theme` on a
+  // `?theme=` visit or with an old "system" choice, so it is read back from initTheme.
+  let shown: Theme = $state(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+  const onApply = (t: Theme) => (shown = t);
   let stopTheme = () => {};
 
   let source: Source | null = $state.raw(null);
@@ -327,15 +331,21 @@
   }
 
   function cycleTheme() {
-    const dark = document.documentElement.dataset.theme === "dark";
-    theme = dark ? "light" : "dark";
+    theme = shown === "dark" ? "light" : "dark";
     saveChoice(theme);
     stopTheme();
-    stopTheme = initTheme(theme);
+    // A `?theme=` in the address would keep forcing the old theme, so drop it once the listener
+    // has chosen for themselves.
+    if (new URLSearchParams(location.search).has("theme")) {
+      const url = new URL(location.href);
+      url.searchParams.delete("theme");
+      history.replaceState(history.state, "", url);
+    }
+    stopTheme = initTheme(theme, onApply);
   }
 
   onMount(() => {
-    stopTheme = initTheme(theme);
+    stopTheme = initTheme(theme, onApply);
     // Something to hear straight away: the demo groove, generated here, rendered in the
     // background while the page settles. Nothing plays until the listener presses play.
     const start = () => {
@@ -353,7 +363,7 @@
     void ctx?.close();
   });
 
-  const isDark = $derived(resolveTheme(theme, false) === "dark");
+  const isDark = $derived(shown === "dark");
 </script>
 
 <svelte:window onkeydown={onKey} />

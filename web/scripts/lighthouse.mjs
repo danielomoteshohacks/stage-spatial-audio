@@ -25,7 +25,7 @@ try {
   }
   // Three runs and the median per category, as Lighthouse CI does by default: one run on a
   // shared CI machine varies by 0.1 or more (0.97 and 0.85 on the same build).
-  // Both themes: light is the default, dark is what a listener with a dark system gets.
+  // Both themes: light is the default, dark is what a listener gets once they choose it.
   for (const theme of ["light", "dark"]) {
   const runs = [];
   for (let i = 0; i < RUNS; i++) {

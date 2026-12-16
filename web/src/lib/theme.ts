@@ -20,8 +20,8 @@ export function resolveTheme(choice: ThemeChoice, systemDark: boolean): Theme {
 export function loadChoice(): ThemeChoice {
   try {
     const v = localStorage.getItem(KEY);
-    // Light unless the listener picked otherwise: the owner wants white as the default look, so a
-    // phone in system dark mode still opens light until "Dark" or "System" is chosen in Credits.
+    // Light unless the listener picked otherwise: white is the default look, so a phone in system
+    // dark mode still opens light until the theme button in the header is used.
     return isChoice(v) ? v : "light";
   } catch {
     return "light";
@@ -49,11 +49,19 @@ export function applyTheme(theme: Theme): void {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[theme]);
 }
 
-/** Resolve and apply the theme now, and again when the system's preference changes. */
-export function initTheme(choice: ThemeChoice): () => void {
+/**
+ * Resolve and apply the theme now, and again when the system's preference changes. `onApply`
+ * hears the theme actually shown, which can differ from the stored choice (a `?theme=` visit, or
+ * "system"), so the header's toggle can label itself by what is on screen.
+ */
+export function initTheme(choice: ThemeChoice, onApply?: (theme: Theme) => void): () => void {
   const forced = forcedTheme(location.search);
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
-  const run = () => applyTheme(forced ?? resolveTheme(choice, mq.matches));
+  const run = () => {
+    const t = forced ?? resolveTheme(choice, mq.matches);
+    applyTheme(t);
+    onApply?.(t);
+  };
   run();
   mq.addEventListener("change", run);
   return () => mq.removeEventListener("change", run);
