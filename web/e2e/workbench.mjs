@@ -4,7 +4,8 @@
 // Needs the `playwright` package, and either its Chromium or CHROME_PATH set to a Chrome. Writes results.json and screenshots to --out
 // (default e2e-out) and exits non-zero if any check fails. Inputs are generated here: no fixtures.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -169,8 +170,21 @@ async function heapMb(page) {
   return Math.round((m.JSHeapUsedSize ?? 0) / 1e6);
 }
 
+// Playwright passes a buffer over its protocol only up to 50 MB; bigger inputs (the long files)
+// go through a temporary file with the same name, deleted straight after.
+const TMP = mkdtempSync(join(tmpdir(), "soundstage-e2e-"));
 async function upload(page, name, buffer) {
-  await page.setInputFiles('input[type="file"]', { name, mimeType: name.endsWith(".wav") ? "audio/wav" : "application/octet-stream", buffer });
+  if (buffer.length < 40e6) {
+    await page.setInputFiles('input[type="file"]', { name, mimeType: name.endsWith(".wav") ? "audio/wav" : "application/octet-stream", buffer });
+    return;
+  }
+  const path = join(TMP, name);
+  writeFileSync(path, buffer);
+  try {
+    await page.setInputFiles('input[type="file"]', path);
+  } finally {
+    rmSync(path, { force: true });
+  }
 }
 
 /** Wait for the page to show it took a new file (its name, or an error), then for the job. */
@@ -359,6 +373,7 @@ try {
   await browser.close();
   preview.kill();
   writeFileSync(join(OUT, "results.json"), JSON.stringify({ failed, results }, null, 2));
+  rmSync(TMP, { recursive: true, force: true });
   console.log(`${results.length - failed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

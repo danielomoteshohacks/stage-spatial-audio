@@ -110,6 +110,8 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
+          # ffmpeg makes the MP3, FLAC, Ogg, AAC and Opus inputs that go through Chrome's decoder.
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
           npm i --no-save --no-audit --no-fund playwright@1.57.0
           node e2e/workbench.mjs --out e2e-out
       - name: Keep the browser test results
