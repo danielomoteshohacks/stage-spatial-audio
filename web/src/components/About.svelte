@@ -19,12 +19,12 @@
       <li><strong>Split.</strong> A short-time Fourier transform (2048-point frames, 75% overlap) finds, in every frequency bin, how much of the sound is shared by both channels (the centre), how much is panned (the sides) and how much is uncorrelated (the room), following Avendano and Jot's upmix.</li>
       <li><strong>Bass.</strong> Below the crossover the signal bypasses all of this, unchanged, through a zero-phase split, because low bass carries almost no direction.</li>
       <li><strong>Place.</strong> The sides go through head-related transfer functions (HRTFs) at the stage angle and the room at the room angle, using the SADIE II KU100 measurements rebuilt as minimum-phase filters with a fitted interaural delay. The centre stays as mixed, or is placed in front.</li>
-      <li><strong>Correct.</strong> A first pass measures the record in third-octave bands; the second lifts the sides wherever the head filters would make the mix narrower than the record, and undoes the filters' colour, band by band.</li>
+      <li><strong>Correct.</strong> A first pass measures the record in third-octave bands; the second lifts or trims the sides band by band so the render keeps the record's width, and undoes the filters' colour.</li>
       <li><strong>Deliver.</strong> The result is matched to the record's integrated loudness (ITU-R BS.1770-4) and a look-ahead limiter keeps the true peak under the ceiling.</li>
     </ol>
     <p>
-      The engine is about 1,400 lines of dependency-free C++ compiled to a 54 KB WebAssembly module. It runs in a background
-      thread, renders a four-minute song in a few seconds and is checked by 98 unit tests, including the EBU loudness test
+      The engine is about 1,500 lines of dependency-free C++ compiled to a 58 KB WebAssembly module. It runs in a background
+      thread, renders a four-minute song in a few seconds and is checked by 105 unit tests, including the EBU loudness test
       signals and comparisons against a spherical-head model.
     </p>
   </section>
@@ -32,7 +32,8 @@
   <section>
     <h3>What the measurements mean</h3>
     <ul>
-      <li><strong>Interaural correlation (IACC)</strong> is the peak cross-correlation of the two ears within ±1 ms. A stereo mix on headphones scores high; a real room scores lower. A lower value after the render is the extra space you hear.</li>
+      <li><strong>Interaural correlation (IACC)</strong> is the peak cross-correlation of the two ears within ±1 ms. A stereo mix on headphones scores high; a real room scores lower. The render keeps it close to the record on purpose, so the width you mixed stays the width you hear.</li>
+      <li><strong>Time-difference spread</strong> is what the head adds. Each short frame is cross-correlated between 200 Hz and 1.6 kHz and the delay at the peak is kept. A mix panned only by level has no delay between its channels and reads 0 µs; after the render, sounds off to one side reach the far ear later, up to about 0.7 ms, and the chart shows where they landed.</li>
       <li><strong>Level difference</strong> per band is the head shadow: a source on the left reaches the left ear louder, more so at high frequencies.</li>
       <li><strong>Coherence</strong> per band is how alike the two channels are, 1 meaning identical. Ambience lowers it.</li>
       <li><strong>Mono fold-down loss</strong> shows what summing to one channel costs, so a render that would collapse on a phone speaker is easy to spot.</li>

@@ -191,7 +191,7 @@ try {
     const r = await settle(page);
     const ms = Date.now() - t0;
     await sleep(300);
-    const cells = await page.$$eval("table td", (tds) => tds.length);
+    const cells = await page.$$eval('[role="cell"]', (tds) => tds.length);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     await page.screenshot({ path: join(OUT, `first-visit-${label}-${theme}.png`), fullPage: true });
     check(`${label} ${theme}: demo renders on first visit`, !r.error && /Spatial/.test(r.status), { ms, status: r.status });
@@ -258,7 +258,7 @@ try {
     const { ctx, page, errors } = await open(DESKTOP);
     await page.goto(base);
     await settle(page);
-    const slider = page.locator('input[type="range"]').first();
+    const slider = page.getByRole("slider", { name: "Stage width" });
     for (let v = 10; v <= 90; v += 5) {
       await slider.fill(String(v));
       await sleep(40);
@@ -279,7 +279,7 @@ try {
     check("player: plays, and the A and B keys switch", /playing/.test(playing ?? "") && a === "true" && b === "true", { playing, a, b });
     await page.reload();
     await settle(page);
-    const kept = await page.$eval('input[type="range"]', (e) => e.value);
+    const kept = await page.getByRole("slider", { name: "Stage width" }).inputValue();
     check("controls: settings kept across a reload", kept === "90", { kept });
     check("controls: no errors in the console", errors.length === 0, { errors });
     await ctx.close();

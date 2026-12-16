@@ -156,7 +156,7 @@ const midi = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
 /**
  * A short synthesised groove with a mixed stage: kick, bass and clap in the centre, hats left,
- * shaker right, a lead a little right with a ping-pong echo, a wide pad and a stereo room.
+ * shaker right, a lead right of centre with a ping-pong echo, a wide pad and a stereo room.
  */
 export function demoGroove(rate = RATE): Signal {
   const bpm = 112;
@@ -227,12 +227,12 @@ export function demoGroove(rate = RATE): Signal {
     const t0 = bar * 4 * beat;
     const k = bar % 4;
     for (let b = 0; b < 4; b++) {
-      place(at(t0 + b * beat), kick, 0, 0.9);
+      place(at(t0 + b * beat), kick, 0, 0.75);
       if (b % 2 === 1) place(at(t0 + b * beat), clap, 0, 0.45, 0.5);
       for (let s = 0; s < 4; s++) {
-        if (bar > 0) place(at(t0 + (b + s / 4) * beat), hat, -0.6, s % 2 ? 0.16 : 0.24, 0.05);
+        if (bar > 0) place(at(t0 + (b + s / 4) * beat), hat, -0.8, s % 2 ? 0.16 : 0.24, 0.05);
       }
-      if (bar > 1) place(at(t0 + (b + 0.5) * beat), shaker, 0.65, 0.2, 0.08);
+      if (bar > 1) place(at(t0 + (b + 0.5) * beat), shaker, 0.8, 0.2, 0.08);
     }
     // Bass: off-beat eighths on the root, a saw through a soft decay.
     const f = midi(roots[k] - 24);
@@ -260,7 +260,7 @@ export function demoGroove(rate = RATE): Signal {
           sl += saw(fr * 0.997 * t + 0.1) + saw(fr * 1.004 * t + 0.4);
           sr += saw(fr * 1.003 * t + 0.7) + saw(fr * 0.995 * t + 0.2);
         }
-        const g = bar < 2 ? 0 : 0.035 * env;
+        const g = bar < 2 ? 0 : 0.045 * env;
         L[start + i] += g * sl;
         R[start + i] += g * sr;
         sendL[start + i] += 0.5 * g * sl;
@@ -268,7 +268,7 @@ export function demoGroove(rate = RATE): Signal {
       }
     }
   }
-  // Lead: a plucked line from bar 4, a little right, with a ping-pong echo.
+  // Lead: a plucked line from bar 4, right of centre, with a ping-pong echo.
   const melody = [76, 74, 72, 74, 76, 79, 76, 74, 72, 71, 72, 74, 72, 69, 71, 72];
   const leadL = new Float32Array(n), leadR = new Float32Array(n);
   melody.forEach((m, i) => {
@@ -279,7 +279,7 @@ export function demoGroove(rate = RATE): Signal {
       const t = j / rate;
       note[j] = (Math.sin(2 * Math.PI * f * t) + 0.3 * Math.sin(4 * Math.PI * f * t)) * Math.exp(-t / 0.25) * Math.min(1, j / 30);
     }
-    const [gl, gr] = pan(0.3);
+    const [gl, gr] = pan(0.45);
     addMono(leadL, start, note, 0.22 * gl);
     addMono(leadR, start, note, 0.22 * gr);
   });
@@ -347,7 +347,7 @@ export function demoGroove(rate = RATE): Signal {
   return {
     id: "demo-groove",
     name: "Demo groove",
-    about: "A synthesised mix: kick, bass and clap in the centre, hats left, shaker right, a lead a little right with a ping-pong echo, a wide pad and a stereo room.",
+    about: "A synthesised mix: kick, bass and clap in the centre, hats left, shaker right, a lead right of centre with a ping-pong echo, a wide pad and a stereo room.",
     rate,
     left: L,
     right: R,
@@ -355,7 +355,7 @@ export function demoGroove(rate = RATE): Signal {
       { at: 0, label: "Kick and clap (centre)" },
       { at: 4 * beat, label: "Hats join, left" },
       { at: 8 * beat, label: "Shaker right, wide pad" },
-      { at: 16 * beat, label: "Lead, a little right, echo bouncing" },
+      { at: 16 * beat, label: "Lead, right of centre, echo bouncing" },
     ],
   };
 }

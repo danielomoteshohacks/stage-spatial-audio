@@ -136,7 +136,7 @@
     if (!entry) return;
     const sig = entry.make();
     void useSource(
-      { name: sig.name, rate: sig.rate, left: sig.left, right: sig.right, notes: [], kind: sig.id, format: `Generated, ${sig.rate / 1000} kHz` },
+      { name: sig.name, rate: sig.rate, left: sig.left, right: sig.right, notes: [], kind: sig.id, format: "Generated" },
       sig.cues,
       sig.about,
     );
