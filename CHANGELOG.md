@@ -16,6 +16,10 @@ All notable changes are recorded here. The format follows
   web app. The Python pipeline is documented in `docs/research-pipeline.md`.
 - `stage-core/` (a placeholder for a Rust core) is replaced by `core/`.
 
+### Added
+- A short-term interaural time difference measure (spread and histogram, 200 Hz to 1.6 kHz). The
+  whole-song measures stay close to the record by design; this one shows the head's delays.
+
 ### Fixed
 - The live page tried to reach a server at 127.0.0.1 (#16).
 

@@ -72,8 +72,8 @@ flowchart LR
   matched to the original within 0.5 LU, and a look-ahead limiter keeps the true peak under the
   ceiling (-1 dBTP by default).
 
-The engine is about 1,400 lines of dependency-free C++17 in [`core/`](core/), compiled with clang
-to a 54 KB WebAssembly module (18 KB gzipped) that needs no imports and no JavaScript glue. It
+The engine is about 1,500 lines of dependency-free C++17 in [`core/`](core/), compiled with clang
+to a 58 KB WebAssembly module (19 KB gzipped) that needs no imports and no JavaScript glue. It
 runs in a worker, so the page stays responsive while it works. A four-minute song renders in about
 6 seconds under Node (40 times real time) and uses under 200 MB.
 
@@ -89,6 +89,7 @@ runs in a worker, so the page stays responsive while it works. A four-minute son
 | Side to mid (dB) | How wide the signal is |
 | Mono loss (LU) | Loudness lost when the two channels are summed, or "cancels" |
 | IACC and its lag | Largest normalised interaural cross-correlation within 1 ms either way |
+| Time-difference spread and histogram | Short-term (93 ms frames) cross-correlation peak, 200 Hz to 1.6 kHz, within 1 ms, weighted by frame energy. A mix panned only by level reads 0; the render's head delays show up here, where the whole-song measures above stay close to the record by design |
 | Per band (30 third-octaves) | Left, right, mid and side level, level difference, coherence |
 
 The head filter at the current stage angle is drawn as well, so you can see what each ear receives.
@@ -97,9 +98,9 @@ The head filter at the current stage angle is drawn as well, so you can see what
 
 | Suite | What it checks |
 |---|---|
-| `core/test.sh`: 98 native checks under ASan and UBSan | Maths approximations; FFT against a direct transform and round trip; loudness of reference sines and the Tech 3342 range case; true peak of an inter-sample peak; the limiter's ceiling; the head filters' delays against the model, level differences and left-right symmetry; the bass bypass; a mono record rendered unchanged; placement by level and by time; loudness, true peak and width after rendering; silence, DC, one sample, full-scale squares, out-of-range settings; the analysis on known signals (polarity, delay, fractional delay, band levels); speed |
+| `core/test.sh`: 105 native checks under ASan and UBSan | Maths approximations; FFT against a direct transform and round trip; loudness of reference sines and the Tech 3342 range case; true peak of an inter-sample peak; the limiter's ceiling; the head filters' delays against the model, level differences and left-right symmetry; the bass bypass; a mono record rendered unchanged; placement by level and by time; loudness, true peak and width after rendering; silence, DC, one sample, full-scale squares, out-of-range settings; the analysis on known signals (polarity, delay, fractional delay, band levels, short-term time differences at 8 to 192 kHz); speed |
 | `core/tests/wasm_check.mjs` | The built module loads with no imports, places a source, and how fast it runs |
-| `web`: vitest, 38 tests | The shipped WebAssembly module end to end at 44.1, 48 and 96 kHz; WAV reading (8 to 32-bit, float, EXTENSIBLE, cut short) and writing; fold-down from mono and 5.1; the test signals |
+| `web`: vitest, 39 tests | The shipped WebAssembly module end to end at 44.1, 48 and 96 kHz; WAV reading (8 to 32-bit, float, EXTENSIBLE, cut short) and writing; fold-down from mono and 5.1; the test signals; that a level-panned walk gains time differences after the render |
 | `web/e2e/workbench.mjs` in Chromium | The built page on desktop and phone: first visit in both themes, fourteen kinds of input including damaged ones, exports checked byte by byte, rapid control changes, 10 and 15 minute files, a throttled phone on slow 4G, offline, keyboard only |
 | Lighthouse (mobile) | Performance and accessibility at least 0.9 |
 

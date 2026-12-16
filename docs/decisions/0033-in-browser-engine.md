@@ -23,7 +23,7 @@ narrows the image of every render made with that pack.
 
 1. **The render runs in the browser**, in a worker, from a C++17 engine compiled to
    WebAssembly (`core/`). Freestanding: no C library, no exceptions, no runtime type information,
-   so the module is 54 KB, has no imports, and is instantiated with no glue code. Each job gets a
+   so the module is 58 KB, has no imports, and is instantiated with no glue code. Each job gets a
    fresh instance, because WebAssembly memory cannot shrink and a long song would otherwise hold
    its peak memory for the life of the page; a new render ends the worker, the only way to stop a
    WebAssembly loop part way.
