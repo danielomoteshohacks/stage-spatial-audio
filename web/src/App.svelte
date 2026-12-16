@@ -62,7 +62,8 @@
     if (loading) return loading;
     if (progress !== null) return stage === "analyse" ? "Measuring…" : `Rendering, ${Math.round(progress * 100)} percent`;
     if (!source) return "";
-    return `${side === "spatial" ? "Spatial" : "Original"}${playing ? ", playing" : ""}`;
+    const what = side === "spatial" ? "the spatial render" : "the original";
+    return playing ? `Playing ${what}` : `Ready to play ${what}`;
   });
 
   function audio(): AudioContext {

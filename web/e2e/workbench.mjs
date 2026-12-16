@@ -290,7 +290,7 @@ try {
     await page.keyboard.press("b");
     const b = await page.getAttribute('[role="radio"].spatial', "aria-checked");
     await page.getByRole("button", { name: "Pause" }).click();
-    check("player: plays, and the A and B keys switch", /playing/.test(playing ?? "") && a === "true" && b === "true", { playing, a, b });
+    check("player: plays, and the A and B keys switch", /^Playing/.test(playing ?? "") && a === "true" && b === "true", { playing, a, b });
     await page.reload();
     await settle(page);
     const kept = await page.getByRole("slider", { name: "Stage width" }).inputValue();

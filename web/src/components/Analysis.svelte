@@ -29,8 +29,13 @@
     const s = v.toFixed(digits);
     return `${s === `-${(0).toFixed(digits)}` ? (0).toFixed(digits) : s}${unit ? ` ${unit}` : ""}`;
   };
-  const delta = (a: number, b: number | undefined, digits = 1) =>
-    b === undefined || !Number.isFinite(a) || !Number.isFinite(b) ? "" : `${b - a >= 0 ? "+" : ""}${(b - a).toFixed(digits)}`;
+  // A change that rounds to zero is shown as 0, without a sign: "-0.00" reads as a real decrease.
+  const delta = (a: number, b: number | undefined, digits = 1) => {
+    if (b === undefined || !Number.isFinite(a) || !Number.isFinite(b)) return "";
+    const s = (b - a).toFixed(digits);
+    if (Number(s) === 0) return (0).toFixed(digits);
+    return b > a ? `+${s}` : s;
+  };
 
   type Row = { label: string; hint: string; get: (a: Analysis) => number; digits?: number; unit?: string; diff?: boolean };
   const rows: Row[] = [
