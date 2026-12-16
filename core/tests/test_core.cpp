@@ -325,6 +325,21 @@ static void test_render_placement() {
     ss::Analysis b = analyse(q.l, q.r, 48000.0);
     CHECK(band_ild(b, 2000, 8000) < -4.0 && b.iacc_lag_ms < -0.1, "right source: ILD %.1f lag %.3f", band_ild(b, 2000, 8000), b.iacc_lag_ms);
   }
+  // A level-panned mix (one source 70 percent left, another 70 percent right, in turns) has no
+  // time differences; with every default on, the render gives them the head's.
+  std::vector<float> l(n), r(n);
+  auto y = pink(n, 0.3);
+  for (long i = 0; i < n; ++i) {
+    bool first = (i / 24000) % 2 == 0;
+    double g = 0.3;  // constant-power pan at +-0.7: 0.95 and 0.32 of the source
+    l[i] = first ? (float)(0.95 * x[i]) : (float)(g * y[i]);
+    r[i] = first ? (float)(g * x[i]) : (float)(0.95 * y[i]);
+  }
+  ss::Analysis before = analyse(l, r, 48000.0);
+  Rendered o = render(l, r, 48000.0, plain());
+  ss::Analysis after = analyse(o.l, o.r, 48000.0);
+  CHECK(before.itd_spread_ms < 0.01 && after.itd_spread_ms > 0.12,
+        "level-panned mix: ITD spread %.3f ms before, %.3f ms after", before.itd_spread_ms, after.itd_spread_ms);
 }
 
 static void test_render_levels_and_width() {
@@ -420,6 +435,27 @@ static void test_analysis() {
   while (k < (int)a.bands && std::fabs(a.fc[k] - 1000.0) > 1.0) ++k;
   CHECK(k < (int)a.bands && std::fabs(a.level_l[k] + 23.01) < 0.5, "1 kHz band level %.2f dB (power of a -20 dBFS sine: -23.01)", a.level_l[k]);
   CHECK(std::fabs(a.ild[k] - 6.0206) < 0.05 && a.coherence[k] > 0.999, "ILD %.3f coherence %.4f", a.ild[k], a.coherence[k]);
+
+  // Short-term ITD. Level panning has no time difference; a 12-sample delay (0.25 ms) lands in
+  // the 0.25 ms bin; independent channels have no coherent frames.
+  std::vector<float> quiet(x);
+  for (auto& v : quiet) v *= 0.3f;
+  a = analyse(x, quiet, 48000.0);
+  CHECK(a.itd_spread_ms < 0.01 && a.itd_coherent > 0.99 && a.itd_hist[ss::kItdBins / 2] > 0.99,
+        "level-panned: ITD spread %.4f ms, coherent %.3f, centre bin %.3f", a.itd_spread_ms, a.itd_coherent, a.itd_hist[ss::kItdBins / 2]);
+  std::vector<float> l12(n, 0.0f);
+  for (long i = 12; i < n; ++i) l12[i] = x[i - 12];
+  a = analyse(x, l12, 48000.0);
+  CHECK(std::fabs(a.itd_spread_ms - 0.25) < 0.01 && a.itd_hist[ss::kItdBins / 2 + 5] > 0.95,
+        "12 samples late: ITD spread %.4f ms, 0.25 ms bin %.3f", a.itd_spread_ms, a.itd_hist[ss::kItdBins / 2 + 5]);
+  a = analyse(l12, x, 48000.0);
+  CHECK(a.itd_hist[ss::kItdBins / 2 - 5] > 0.95, "12 samples early: -0.25 ms bin %.3f", a.itd_hist[ss::kItdBins / 2 - 5]);
+  a = analyse(x, y, 48000.0);
+  CHECK(a.itd_coherent < 0.05, "independent: coherent share %.3f", a.itd_coherent);
+  a = analyse(x, x, 8000.0);
+  CHECK(a.itd_spread_ms < 0.01 && a.itd_coherent > 0.99, "ITD at 8 kHz sampling: %.4f", a.itd_spread_ms);
+  a = analyse(x, l12, 192000.0);
+  CHECK(std::fabs(a.itd_spread_ms - 0.0625) < 0.01, "ITD at 192 kHz sampling: %.4f (want 0.0625)", a.itd_spread_ms);
 }
 
 static void test_speed() {

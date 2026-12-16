@@ -145,3 +145,17 @@ describe("settings", () => {
     expect(sanitise(null)).toEqual(DEFAULTS);
   });
 });
+
+describe("time differences", () => {
+  it("a level-panned mix has none; its render has the head's", async () => {
+    const core = await Core.create(module, table);
+    const s = panWalk();
+    const before = core.analyse(s.left, s.right, s.rate);
+    const out = core.render(s.left, s.right, s.rate, { ...DEFAULTS });
+    const after = core.analyse(out.left, out.right, s.rate);
+    expect(before.itdSpreadMs).toBeLessThan(0.02);
+    expect(after.itdSpreadMs).toBeGreaterThan(0.1);
+    expect(before.itdHist.reduce((a, b) => a + b)).toBeCloseTo(1, 3);
+    expect(after.itdHist).toHaveLength(33);
+  });
+});

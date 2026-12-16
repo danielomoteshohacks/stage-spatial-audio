@@ -9,6 +9,12 @@
 // Per third-octave band (25 Hz to 20 kHz): level of each channel, of mid and side, the
 // channel level difference and the magnitude-squared coherence between the channels.
 //
+// Short-term time differences (ITD): in each STFT frame, the cross-correlation of the two
+// channels between 200 Hz and 1.6 kHz (where the ear uses timing) is searched within +/-1 ms.
+// Frames whose peak is clearly coherent (normalised peak at least 0.5) add their lag, weighted by
+// the frame's energy in that band, to a histogram and to an RMS spread. A stereo mix panned by
+// level has its time differences at 0; a binaural render spreads them to where the head puts them.
+//
 // Spectra come from a Hann-windowed STFT (4096 points, hop 2048). The IACC comes from the
 // accumulated cross-spectrum: its inverse transform is the long-term cross-correlation, so it is
 // computed once for the whole signal, zero-padded by 8 for sub-sample lag resolution.
@@ -19,6 +25,9 @@
 namespace ss {
 
 constexpr int kAnBands = 30;
+// ITD histogram: 33 bins of 0.05 ms centred on -0.8 .. +0.8 ms; lags beyond fall in the end bins.
+constexpr int kItdBins = 33;
+constexpr double kItdStepMs = 0.05;
 
 struct Analysis {
   float lufs, momentary_max, short_term_max, lra;
@@ -30,6 +39,10 @@ struct Analysis {
   float fc[kAnBands];
   float level_l[kAnBands], level_r[kAnBands], level_mid[kAnBands], level_side[kAnBands];
   float ild[kAnBands], coherence[kAnBands];
+  // RMS of the short-term ITD over coherent frames (ms), and the share of the 200 Hz to 1.6 kHz
+  // energy in such frames (0..1). Then the histogram, as shares of the counted energy.
+  float itd_spread_ms, itd_coherent;
+  float itd_hist[kItdBins];
 };
 
 inline float db_or_floor(double p) { return p > 1e-20 ? (float)power_to_db(p) : -200.0f; }
@@ -92,6 +105,32 @@ inline bool analyse(const float* l, const float* r, long n, double rate, Analysi
     return false;
   }
   for (int i = 0; i < N; ++i) win[i] = (float)(0.5 - 0.5 * cos_(kTwoPi * i / N));
+
+  // Short-term ITD set-up: the band's bins and a table of e^{j 2 pi k tau / N} for every bin k in
+  // the band and every whole-sample lag tau within 1 ms.
+  int klo = (int)max_(1.0, (double)lround_(200.0 * N / rate));
+  int khi = (int)min_((double)(NB - 2), (double)lround_(1600.0 * N / rate));
+  int nk = khi >= klo ? khi - klo + 1 : 0;
+  long maxlag = lround_(0.001 * rate);
+  int nlag = (int)(2 * maxlag + 1);
+  float* tc = alloc<float>((unsigned long)nk * nlag);
+  float* ts = alloc<float>((unsigned long)nk * nlag);
+  double* corr = alloc<double>(nlag);
+  float* xre = alloc<float>(nk > 0 ? nk : 1);
+  float* xim = alloc<float>(nk > 0 ? nk : 1);
+  if (nk > 0 && (!tc || !ts || !corr || !xre || !xim)) {
+    release(m);
+    return false;
+  }
+  for (int j = 0; j < nlag; ++j)
+    for (int k = 0; k < nk; ++k) {
+      double ph = kTwoPi * (double)(klo + k) * (double)(j - maxlag) / N;
+      tc[(long)j * nk + k] = (float)cos_(ph);
+      ts[(long)j * nk + k] = (float)sin_(ph);
+    }
+  double itd_w = 0, itd_all = 0, itd_sq = 0;
+  double hist[kItdBins] = {};
+
   for (long start = -H; start < n; start += H) {
     for (int c = 0; c < 2; ++c) {
       const float* x = ch[c];
@@ -108,7 +147,55 @@ inline bool analyse(const float* l, const float* r, long n, double rate, Analysi
       cre[k] += x.re;
       cim[k] += x.im;
     }
+    // This frame's time difference.
+    double fl = 0, fr2 = 0;
+    for (int k = 0; k < nk; ++k) {
+      fl += cnorm(XL[klo + k]);
+      fr2 += cnorm(XR[klo + k]);
+      Cpx x = cmulc(XR[klo + k], XL[klo + k]);
+      xre[k] = x.re;
+      xim[k] = x.im;
+    }
+    double fe = sqrt_(fl * fr2);
+    if (nk > 0 && fe > 1e-12) {
+      itd_all += fe;
+      int bj = 0;
+      for (int j = 0; j < nlag; ++j) {
+        const float* c = tc + (long)j * nk;
+        const float* sn = ts + (long)j * nk;
+        // Re((R conj L) e^{+j w tau}): peaks at the lag by which the right channel is later.
+        // Single-precision products in four running sums, so the compiler can vectorise.
+        float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        int k = 0;
+        for (; k + 4 <= nk; k += 4) {
+          s0 += xre[k] * c[k] - xim[k] * sn[k];
+          s1 += xre[k + 1] * c[k + 1] - xim[k + 1] * sn[k + 1];
+          s2 += xre[k + 2] * c[k + 2] - xim[k + 2] * sn[k + 2];
+          s3 += xre[k + 3] * c[k + 3] - xim[k + 3] * sn[k + 3];
+        }
+        for (; k < nk; ++k) s0 += xre[k] * c[k] - xim[k] * sn[k];
+        double acc = (double)s0 + s1 + s2 + s3;
+        corr[j] = acc;
+        if (acc > corr[bj]) bj = j;
+      }
+      if (corr[bj] / fe >= 0.5) {
+        double lag = (double)(bj - maxlag);
+        if (bj > 0 && bj < nlag - 1) {
+          // Parabolic interpolation between whole-sample lags.
+          double y0 = corr[bj - 1], y1 = corr[bj], y2 = corr[bj + 1], d = y0 - 2.0 * y1 + y2;
+          if (d < 0) lag += clamp_(0.5 * (y0 - y2) / d, -0.5, 0.5);
+        }
+        double ms = lag / rate * 1000.0;
+        itd_w += fe;
+        itd_sq += fe * ms * ms;
+        long b = lround_(ms / kItdStepMs) + kItdBins / 2;
+        hist[b < 0 ? 0 : b >= kItdBins ? kItdBins - 1 : b] += fe;
+      }
+    }
   }
+  a->itd_spread_ms = itd_w > 0 ? (float)sqrt_(itd_sq / itd_w) : 0.0f;
+  a->itd_coherent = itd_all > 0 ? (float)(itd_w / itd_all) : 0.0f;
+  for (int b = 0; b < kItdBins; ++b) a->itd_hist[b] = itd_w > 0 ? (float)(hist[b] / itd_w) : 0.0f;
   // Bands.
   int nb = 0;
   for (int i = -16; i <= 13 && nb < kAnBands; ++i) {
@@ -156,10 +243,10 @@ inline bool analyse(const float* l, const float* r, long n, double rate, Analysi
   // inverse() scales by 1/Z; the zero-padded transform of N-point spectra needs Z / N back,
   // and the correlation at a lag is sum over bins / N, matching the energies el, er (/ N).
   double norm = sqrt_(el * er);
-  long maxlag = lround_(0.001 * rate * 8.0);
+  long zlag = lround_(0.001 * rate * 8.0);
   double best = -1e30;
   long bestlag = 0;
-  for (long lag = -maxlag; lag <= maxlag; ++lag) {
+  for (long lag = -zlag; lag <= zlag; ++lag) {
     long idx = lag >= 0 ? lag : Z + lag;
     double v = (double)xc[idx] * Z;
     if (v > best) { best = v; bestlag = lag; }

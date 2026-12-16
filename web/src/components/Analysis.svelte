@@ -4,6 +4,7 @@
   import type { Analysis } from "../lib/core/analysis";
   import type { RenderReport } from "../lib/core/core";
   import BandChart from "./BandChart.svelte";
+  import ItdChart from "./ItdChart.svelte";
 
   let {
     before,
@@ -41,6 +42,7 @@
     { label: "Mono fold-down loss", hint: "what summing to mono costs", get: (a) => a.monoLossLu, unit: "LU", diff: true },
     { label: "Interaural correlation", hint: "IACC within ±1 ms; lower is more spacious", get: (a) => a.iacc, digits: 2, diff: true },
     { label: "Its lag", hint: "positive when the left ear leads", get: (a) => a.iaccLagMs, digits: 2, unit: "ms", diff: true },
+    { label: "Time-difference spread", hint: "short-term ITD, 200 Hz to 1.6 kHz; 0 for a mix panned by level", get: (a) => a.itdSpreadMs * 1000, digits: 0, unit: "µs", diff: true },
     { label: "Samples at full scale", hint: "both channels", get: (a) => a.clipped, digits: 0 },
   ];
 
@@ -80,6 +82,7 @@
 {/if}
 
 <div class="charts">
+  <ItdChart before={before.itdHist} after={after?.itdHist ?? null} />
   <BandChart
     title="Level by band"
     unit="dB re loudest band"

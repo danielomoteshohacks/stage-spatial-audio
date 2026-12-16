@@ -1,6 +1,9 @@
 // The analysis the core returns (struct Analysis in core/src/analysis.hpp), as named fields.
 
 export const BANDS = 30;
+/** Short-term ITD histogram: bins of 0.05 ms centred on -0.8 .. +0.8 ms. */
+export const ITD_BINS = 33;
+export const ITD_STEP_MS = 0.05;
 
 export interface Analysis {
   /** Integrated loudness, LUFS (BS.1770-4 gating). -Infinity for silence. */
@@ -39,6 +42,12 @@ export interface Analysis {
   ild: number[];
   /** Magnitude-squared coherence of left and right per band, 0..1. */
   coherence: number[];
+  /** RMS of the short-term interaural time difference over coherent frames, ms (200 Hz to 1.6 kHz). */
+  itdSpreadMs: number;
+  /** Share of that band's energy in frames with a clear time difference, 0..1. */
+  itdCoherent: number;
+  /** Share of the counted energy at each time difference (ITD_BINS bins, sum 1). */
+  itdHist: number[];
 }
 
 const floor = (v: number) => (v <= -199 ? -Infinity : v);
@@ -71,5 +80,8 @@ export function parseAnalysis(a: Float32Array): Analysis {
     levelSide: band(4).map(floor),
     ild: band(5),
     coherence: band(6),
+    itdSpreadMs: a[18 + 7 * BANDS],
+    itdCoherent: a[19 + 7 * BANDS],
+    itdHist: Array.from(a.subarray(20 + 7 * BANDS, 20 + 7 * BANDS + ITD_BINS)),
   };
 }
