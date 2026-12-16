@@ -5,6 +5,7 @@ import type { Analysis } from "./analysis";
 import type { RenderReport } from "./core";
 import type { Params } from "./params";
 import type { Request, Response } from "./protocol";
+import type { Signal } from "../signals";
 
 export class Cancelled extends Error {
   constructor() {
@@ -88,6 +89,12 @@ export class EngineClient {
     const res = await this.send<Extract<Response, { kind: "rendered" }>>(
       { id: this.next++, kind: "render", left: l, right: r, rate, params: { ...params } }, [l.buffer, r.buffer], progress);
     return { left: res.left, right: res.right, report: res.report, analysis: res.analysis };
+  }
+
+  /** A generated test signal, made in the worker. */
+  async signal(id: string): Promise<Signal> {
+    const res = await this.send<Extract<Response, { kind: "signal" }>>({ id: this.next++, kind: "signal", signal: id }, []);
+    return res.signal;
   }
 
   async ear(az: number, rate: number): Promise<{ left: Float32Array; right: Float32Array }> {

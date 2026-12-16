@@ -152,7 +152,7 @@ async function settle(page, timeout = 120_000) {
       if (s?.classList.contains("err")) return true;
       const t = s?.textContent ?? "";
       const spatial = document.querySelector('[role="radio"].spatial');
-      return spatial && !spatial.disabled && !/Rendering|Measuring|Reading/.test(t);
+      return spatial && !spatial.disabled && !/Rendering|Measuring|Reading|Generating/.test(t);
     },
     null,
     { timeout, polling: 100 },

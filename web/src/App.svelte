@@ -87,6 +87,10 @@
   }
 
   /** Take a new input: a file or a generated signal. */
+  // Counts inputs asked for, so a file or test signal that arrives after the listener has
+  // already picked something else is dropped.
+  let picks = 0;
+
   async function useSource(s: Source, sourceCues: Cue[], description: string) {
     job++;
     engine.cancel();
@@ -120,27 +124,44 @@
   }
 
   async function pickFile(file: File) {
+    const mine = ++picks;
     loading = `Reading ${file.name}…`;
     error = "";
     try {
       const s = await readFile(file, (bytes) => audio().decodeAudioData(bytes));
+      if (mine !== picks) return;
       loading = "";
       await useSource(s, [], "");
     } catch (e) {
+      if (mine !== picks) return;
       loading = "";
       error = e instanceof Error ? e.message : String(e);
     }
   }
 
-  function pickSignal(id: string) {
-    const entry = SIGNALS.find((x) => x.id === id);
-    if (!entry) return;
-    const sig = entry.make();
-    void useSource(
-      { name: sig.name, rate: sig.rate, left: sig.left, right: sig.right, notes: [], kind: sig.id, format: "Generated" },
-      sig.cues,
-      sig.about,
-    );
+  async function pickSignal(id: string) {
+    if (!SIGNALS.some((x) => x.id === id)) return;
+    const mine = ++picks;
+    // The worker does one job at a time, so a render in flight is stopped rather than waited for.
+    job++;
+    engine.cancel();
+    progress = null;
+    loading = "Generating the test signal…";
+    error = "";
+    try {
+      const sig = await engine.signal(id);
+      if (mine !== picks) return;
+      loading = "";
+      await useSource(
+        { name: sig.name, rate: sig.rate, left: sig.left, right: sig.right, notes: [], kind: sig.id, format: "Generated" },
+        sig.cues,
+        sig.about,
+      );
+    } catch (e) {
+      if (mine !== picks || e instanceof Cancelled) return;
+      loading = "";
+      error = e instanceof Error ? e.message : String(e);
+    }
   }
 
   /** Measure the original if needed, then render with the current settings and measure that. */

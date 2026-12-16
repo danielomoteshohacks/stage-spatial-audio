@@ -3,6 +3,7 @@
 // interface stay smooth while a song renders.
 import { Core, CoreError } from "./core";
 import type { Request, Response } from "./protocol";
+import { SIGNALS } from "../signals";
 import wasmUrl from "./soundstage.wasm?url";
 import tableUrl from "./ku100-horizontal.bin?url";
 
@@ -43,6 +44,15 @@ const post = (msg: Response, transfer: Transferable[] = []) =>
 self.onmessage = async (event: MessageEvent<Request>) => {
   const req = event.data;
   try {
+    // Test signals are made here too: the demo groove takes about half a second of arithmetic on
+    // a laptop and two on a phone, which on the page's thread would hold up its first paint.
+    if (req.kind === "signal") {
+      const entry = SIGNALS.find((s) => s.id === req.signal);
+      if (!entry) throw new CoreError(`There is no test signal called ${req.signal}.`);
+      const signal = entry.make();
+      post({ id: req.id, kind: "signal", signal }, [signal.left.buffer, signal.right.buffer]);
+      return;
+    }
     const { module, table } = await load();
     const core = await Core.create(module, table);
     if (req.kind === "analyse") {
