@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { forcedTheme, isChoice, resolveTheme, THEME_COLOR } from "./theme";
-import { hashTint } from "./tint";
 
 describe("theme", () => {
   it("is light unless asked, follows the system on 'system', and obeys an explicit choice", () => {
@@ -18,9 +17,5 @@ describe("theme", () => {
   });
   it("has a browser colour for each theme", () => {
     expect(THEME_COLOR.light).not.toBe(THEME_COLOR.dark);
-  });
-  it("tints a track the same way every time and differently from another", () => {
-    expect(hashTint("jamendo:1")).toEqual(hashTint("jamendo:1"));
-    expect(hashTint("jamendo:1")).not.toEqual(hashTint("jamendo:2"));
   });
 });

@@ -234,6 +234,22 @@ export class SyncPlayer {
     }
   }
 
+  /**
+   * Swap in a new spatial render (same length as the original) without losing the place: the
+   * sources restart together at the current position, so a settings change is heard at once.
+   */
+  async setSpatial(buffer: AudioBuffer): Promise<void> {
+    const t = this.currentTime;
+    const wasPlaying = this.playing;
+    if (wasPlaying) {
+      this.playing = false;
+      this.stopSources();
+    }
+    this.spatialBuf = buffer;
+    this.offset = t;
+    if (wasPlaying) await this.play();
+  }
+
   /** Mix the spatial side from the stems with solo and mute, instead of the full render. */
   setStemMix(mix: StemMix): void {
     if (!this.stemNames.length) return;

@@ -1,7 +1,8 @@
 // SoundStage service worker. Pages: network first (a new deploy is seen at once), falling back to
 // the cached shell offline. Hashed build assets and icons: cache first (their names change when
-// their content does). Anything on another origin (the rendering server) is never touched.
-const CACHE = "soundstage-v2";
+// their content does). The engine and its head filter table are hashed assets too, so the tool works offline once loaded.
+// Anything on another origin is never touched.
+const CACHE = "soundstage-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {

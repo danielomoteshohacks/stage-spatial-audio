@@ -1,601 +1,696 @@
 <script lang="ts">
-  // The shell: four places (Home, Browse, Library, Create), a persistent mini player and a
-  // full-screen player. This file owns the playback and job state; the screens are plain
-  // components that receive data and callbacks.
+  // SoundStage: a stereo-to-binaural workbench. One page: choose a file or a test signal, hear the
+  // original and the spatial render switched sample-locked, adjust the render, read the
+  // measurements, export. Everything runs in this browser; nothing is uploaded.
   import { onDestroy, onMount } from "svelte";
-  import Browse from "./components/Browse.svelte";
-  import Create from "./components/Create.svelte";
-  import Credits from "./components/Credits.svelte";
-  import Home from "./components/Home.svelte";
-  import seedCatalogue from "./data/catalogue.json";
-  import Library from "./components/Library.svelte";
-  import MiniPlayer from "./components/MiniPlayer.svelte";
-  import Sheet from "./components/Sheet.svelte";
-  import TabBar, { type Tab } from "./components/TabBar.svelte";
-  import { BackendError, fetchArrayBuffer, uploadFile } from "./lib/api";
-  import { readTags, artworkUrl as makeArtworkUrl } from "./lib/artwork";
-  import { loadHead } from "./lib/calibration";
-  import { HapticFeel, canVibrate, lowOnsets } from "./lib/haptics";
-  import { fromLibrary, fromTrack, type Item } from "./lib/items";
-  import { getEntry, listRecent, removeEntry, saveEntry, type LibrarySummary } from "./lib/library";
-  import { setMediaSession, setPlaybackState } from "./lib/media";
-  import type { Plan3 } from "./lib/scene3";
-  import { loadBackendUrl, saveBackendUrl } from "./lib/settings";
-  import { StreamPlayer, trimBuffer, type Side } from "./lib/stream";
-  import { initTheme, loadChoice, saveChoice, type ThemeChoice } from "./lib/theme";
-  import {
-    catalog, jobs, optionsJson, pickFormat, streamJob,
-    type JobOptions, type JobState, type Shelf,
-  } from "./lib/v3";
-  import type { Condition } from "./lib/blindtest";
+  import About from "./components/About.svelte";
+  import Analysis from "./components/Analysis.svelte";
+  import Controls from "./components/Controls.svelte";
+  import DropZone from "./components/DropZone.svelte";
+  import Icon from "./components/Icon.svelte";
+  import Logo from "./components/Logo.svelte";
+  import Waveform from "./components/Waveform.svelte";
+  import { inspect, readFile, type Source } from "./lib/audio";
+  import type { Analysis as AnalysisData } from "./lib/core/analysis";
+  import { Cancelled, createEngine } from "./lib/core/client";
+  import type { RenderReport } from "./lib/core/core";
+  import { loadParams, saveParams, sameParams, type Params } from "./lib/core/params";
+  import { SyncPlayer, type Side } from "./lib/engine";
+  import { formatTime } from "./lib/format";
+  import { computePeaks, normalisePeaks } from "./lib/peaks";
+  import { SIGNALS, type Cue } from "./lib/signals";
+  import { initTheme, loadChoice, saveChoice, type Theme, type ThemeChoice } from "./lib/theme";
+  import { encodeWav } from "./lib/wav";
 
-  let backend = $state(loadBackendUrl());
-  let status: "checking" | "online" | "offline" = $state("checking");
-  // Full from the first render (see loadSeedShelves), replaced by the server's shelves when it answers.
-  let shelves: Shelf[] = $state((seedCatalogue as { shelves: Shelf[] }).shelves);
-  let formats: string[] = $state(["opus", "flac"]);
-  let tab: Tab = $state("home");
-  let browseGenre = $state("");
+  const engine = createEngine();
+
   let theme: ThemeChoice = $state(loadChoice());
+  // The theme on screen, which the toggle labels itself by. It can differ from `theme` on a
+  // `?theme=` visit or with an old "system" choice, so it is read back from initTheme.
+  let shown: Theme = $state(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+  const onApply = (t: Theme) => (shown = t);
   let stopTheme = () => {};
 
-  let recents: LibrarySummary[] = $state([]);
-  let sizes: Record<string, number> = $state({});
-  let head = $state(loadHead());
+  let source: Source | null = $state.raw(null);
+  let cues: Cue[] = $state.raw([]);
+  let about = $state("");
+  let warnings: string[] = $state.raw([]);
+  let peaks: Float32Array = $state.raw(new Float32Array(0));
+  let loading = $state("");
+  let error = $state("");
 
-  // Playback.
-  let current: Item | null = $state(null);
-  let queue: Item[] = $state([]);
-  let index = $state(0);
-  let player: StreamPlayer | null = $state(null);
+  let params: Params = $state.raw(loadParams());
+  let rendered: Params | null = $state.raw(null);
+  let progress: number | null = $state(null);
+  let stage = $state<"analyse" | "render">("render");
+  let before: AnalysisData | null = $state.raw(null);
+  let after: AnalysisData | null = $state.raw(null);
+  let report: RenderReport | null = $state.raw(null);
+  let spatial: { left: Float32Array; right: Float32Array } | null = $state.raw(null);
+  let ear: { fc: number[]; left: number[]; right: number[] } | null = $state.raw(null);
+
+  let ctx: AudioContext | null = null;
+  let player: SyncPlayer | null = null;
+  let side: Side = $state("original");
   let playing = $state(false);
-  let buffering = $state(false);
-  let side: Side = $state("spatial");
   let time = $state(0);
   let duration = $state(0);
-  let readyUntil = $state(0);
-  let job: JobState | null = $state(null);
-  let uploading: number | null = $state(null);
-  let error: string | null = $state(null);
-  let plan: Plan3 | null = $state(null);
-  let guard: { verdict: "pass" | "review" | "fail"; reasons: string[]; coverage?: { analysed_s: number; song_s: number; full: boolean } | null } | null = $state(null);
-  let downloads: { label: string; url: string; file: string }[] = $state([]);
-  let feel = $state(false);
-  let sheet: "none" | "player" | "calibrate" | "test" = $state("none");
-  let creditsOpen = $state(false);
-  let Player: typeof import("./components/NowPlaying.svelte").default | null = $state(null);
-  let CalibrationC: typeof import("./components/Calibration.svelte").default | null = $state(null);
-  let BlindTest: typeof import("./components/BlindTest.svelte").default | null = $state(null);
-  let conditions: Condition[] = $state([]);
-
-  let ctx: AudioContext | null = $state(null);
-  let abort: AbortController | null = null;
   let raf = 0;
-  let haptic: HapticFeel | null = null;
-  let originalBuf: AudioBuffer | null = null;
-  let originalBlob: Blob | null = null;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
-  let fetched = new Set<number>();
-  let pumping = false;
-  let runToken = 0;
-  // True while a Create press waits for a sleeping server to wake, so the screen says so.
-  let waking = $state(false);
+  let debounce: ReturnType<typeof setTimeout> | undefined;
+  let job = 0;
+
+  const ready = $derived(spatial !== null && rendered !== null);
+  const stale = $derived(ready && rendered !== null && !sameParams(rendered, params));
+  let status = $derived.by(() => {
+    if (error) return error;
+    if (loading) return loading;
+    if (progress !== null) return stage === "analyse" ? "Measuring…" : `Rendering, ${Math.round(progress * 100)} percent`;
+    if (!source) return "";
+    const what = side === "spatial" ? "the spatial render" : "the original";
+    return playing ? `Playing ${what}` : `Ready to play ${what}`;
+  });
 
   function audio(): AudioContext {
     ctx ??= new AudioContext({ latencyHint: "playback" });
     return ctx;
   }
 
-  // The committed catalogue (src/data/catalogue.json, exported from the server's seed) is in the
-  // bundle, so Home and Browse are full on the first paint: nothing waits for the server and
-  // nothing jumps when it answers. When the server answers, its own shelves replace these.
-  function loadSeedShelves() {
-    if (!shelves.length) shelves = (seedCatalogue as { shelves: typeof shelves }).shelves;
+  function toBuffer(left: Float32Array, right: Float32Array, rate: number): AudioBuffer {
+    const b = audio().createBuffer(2, left.length, rate);
+    b.copyToChannel(left as Float32Array<ArrayBuffer>, 0);
+    b.copyToChannel(right as Float32Array<ArrayBuffer>, 1);
+    return b;
   }
 
-  // One wake-up attempt at a time: the page load, a backend change and a Create press can all ask
-  // for it, and they share the same attempt instead of piling requests on a Space that is starting.
-  let checking: Promise<void> | null = null;
-  function check(): Promise<void> {
-    checking ??= runCheck().finally(() => (checking = null));
-    return checking;
-  }
-
-  // Make sure the server is awake before a file is sent to it. A sleeping Hugging Face Space
-  // answers with its own waking page, which carries no CORS headers, so the browser reports the
-  // upload as a network failure ("interrupted") instead of a slow server. A visitor who presses
-  // Create straight after opening the page used to hit exactly that.
-  async function ensureAwake(token: number) {
-    if (status === "online") {
-      try {
-        await jobs.health(backend);
-        return;
-      } catch {
-        // It answered when the page loaded but has gone to sleep or restarted since.
-      }
-    }
-    waking = true;
-    try {
-      await check();
-    } finally {
-      if (token === runToken) waking = false;
-    }
-    if (status !== "online") {
-      throw new BackendError("The server is not answering right now. It may be restarting; please try again in a few minutes.", "unreachable");
-    }
-  }
-
-  async function runCheck() {
-    status = "checking";
-    loadSeedShelves();
-    // A sleeping Space takes up to a minute or two to wake, and answers the first requests slowly
-    // or with an error, so one failed request is not "offline". Try for about two minutes.
-    const waits = [0, 3000, 5000, 8000, 12000, 15000, 20000, 25000, 30000];
-    for (const w of waits) {
-      if (w) await new Promise((r) => setTimeout(r, w));
-      try {
-        const h = await jobs.health(backend);
-        formats = h.formats;
-        status = "online";
-        try {
-          const s = await catalog.shelves(backend);
-          if (s.shelves.length) shelves = s.shelves;
-        } catch {
-          // Keep the committed shelves.
-        }
-        return;
-      } catch {
-        // Not awake yet; wait and ask again.
-      }
-    }
-    status = "offline";
-  }
-
-  async function refreshLibrary() {
-    recents = await listRecent();
-  }
-
-  const libItems = $derived(
-    recents.map((e) => {
-      const t = (e.run as { track?: import("./lib/v3").Track } | null)?.track;
-      return t ? { ...fromTrack(t), id: `upload:${e.id}`, artId: t.id, kind: "upload" as const, libraryId: e.id } : fromLibrary(e);
-    }),
-  );
-
-  // --- Opening a track ----------------------------------------------------------------------
-
-  function reset() {
-    abort?.abort();
-    abort = null;
-    runToken++;
-    waking = false;
+  function stopPlayer() {
     cancelAnimationFrame(raf);
     player?.dispose();
     player = null;
-    playing = buffering = false;
-    time = duration = readyUntil = 0;
-    job = null;
-    uploading = null;
-    error = null;
-    plan = null;
-    guard = null;
-    downloads = [];
-    conditions = [];
-    originalBuf = null;
-    originalBlob = null;
-    fetched = new Set();
-    haptic = null;
+    playing = false;
+    time = 0;
   }
 
-  function attach(buf: AudioBuffer) {
-    const p = new StreamPlayer(audio(), buf);
-    p.setSide(side);
-    p.onended = () => {
-      playing = false;
-      if (index < queue.length - 1) void open(index + 1);
-    };
-    p.onbuffering = (b) => (buffering = b);
-    player = p;
-    originalBuf = buf;
-    duration = buf.duration;
-    if (canVibrate()) {
-      haptic = new HapticFeel(lowOnsets(buf.getChannelData(0), buf.sampleRate));
-      haptic.enabled = feel;
+  /** Take a new input: a file or a generated signal. */
+  // Counts inputs asked for, so a file or test signal that arrives after the listener has
+  // already picked something else is dropped.
+  let picks = 0;
+
+  async function useSource(s: Source, sourceCues: Cue[], description: string) {
+    job++;
+    engine.cancel();
+    clearTimeout(debounce);
+    stopPlayer();
+    error = "";
+    source = s;
+    cues = sourceCues;
+    about = description;
+    warnings = [...s.notes, ...inspect(s.left, s.right)];
+    peaks = normalisePeaks(computePeaks([s.left, s.right], 1200));
+    duration = s.left.length / s.rate;
+    before = after = report = null;
+    spatial = null;
+    rendered = null;
+    ear = null;
+    side = "original";
+    try {
+      const original = toBuffer(s.left, s.right, s.rate);
+      player = new SyncPlayer(audio(), { original, spatial: original, stems: {} });
+      player.setSide("original");
+      player.onended = () => {
+        playing = false;
+        time = 0;
+      };
+    } catch {
+      error = "This browser could not prepare the audio for playback.";
+      return;
     }
-    loop();
+    await run(true);
   }
 
-  function loop() {
-    cancelAnimationFrame(raf);
-    const step = () => {
+  async function pickFile(file: File) {
+    const mine = ++picks;
+    loading = `Reading ${file.name}…`;
+    error = "";
+    try {
+      const s = await readFile(file, (bytes) => audio().decodeAudioData(bytes));
+      if (mine !== picks) return;
+      loading = "";
+      await useSource(s, [], "");
+    } catch (e) {
+      if (mine !== picks) return;
+      loading = "";
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  async function pickSignal(id: string) {
+    if (!SIGNALS.some((x) => x.id === id)) return;
+    const mine = ++picks;
+    // The worker does one job at a time, so a render in flight is stopped rather than waited for.
+    job++;
+    engine.cancel();
+    progress = null;
+    loading = "Generating the test signal…";
+    error = "";
+    try {
+      const sig = await engine.signal(id);
+      if (mine !== picks) return;
+      loading = "";
+      await useSource(
+        { name: sig.name, rate: sig.rate, left: sig.left, right: sig.right, notes: [], kind: sig.id, format: "Generated" },
+        sig.cues,
+        sig.about,
+      );
+    } catch (e) {
+      if (mine !== picks || e instanceof Cancelled) return;
+      loading = "";
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** Measure the original if needed, then render with the current settings and measure that. */
+  async function run(first = false) {
+    const s = source;
+    if (!s) return;
+    const mine = ++job;
+    const p = params;
+    error = "";
+    try {
+      if (!before) {
+        stage = "analyse";
+        progress = 0;
+        const a = await engine.analyse(s.left, s.right, s.rate);
+        if (mine !== job) return;
+        before = a;
+      }
+      stage = "render";
+      progress = 0;
+      const out = await engine.render(s.left, s.right, s.rate, p, (f, st) => {
+        if (mine !== job) return;
+        stage = st;
+        progress = f;
+      });
+      if (mine !== job) return;
+      spatial = { left: out.left, right: out.right };
+      after = out.analysis;
+      report = out.report;
+      rendered = p;
+      progress = null;
       if (player) {
-        time = player.currentTime;
-        readyUntil = player.readyUntil;
-        playing = player.isPlaying;
-        haptic?.tick(time);
-        setPlaybackState(playing, time, duration);
+        await player.setSpatial(toBuffer(out.left, out.right, s.rate));
+        if (first) setSide("spatial");
       }
-      raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-  }
-
-  async function decodeInto(buf: ArrayBuffer): Promise<AudioBuffer> {
-    return await audio().decodeAudioData(buf.slice(0));
-  }
-
-  /** Fetch, decode, trim and hand over every segment the job has announced, in order. */
-  async function pump(state: JobState, token: number) {
-    if (pumping) return;
-    pumping = true;
-    try {
-      for (const seg of state.segments ?? []) {
-        if (token !== runToken || fetched.has(seg.index) || !state.id) continue;
-        if (!player) return; // wait until the original is decoded; the next snapshot retries
-        fetched.add(seg.index);
-        const data = await fetchArrayBuffer(jobs.segmentUrl(backend, state.id, seg.file), abort?.signal);
-        const dec = await decodeInto(data);
-        if (token !== runToken) return;
-        player.addSegment(seg.index, trimBuffer(audio(), dec, seg));
-        if (seg.index === 0) {
-          side = "spatial";
-          void player.play();
-        }
-      }
+      void loadEar(p.stageDeg, s.rate, mine);
     } catch (e) {
-      if (!(e instanceof BackendError && e.kind === "cancelled")) error = "A part of the render could not be fetched.";
-    } finally {
-      pumping = false;
+      if (e instanceof Cancelled || mine !== job) return;
+      progress = null;
+      error = e instanceof Error ? e.message : String(e);
     }
   }
 
-  function onState(s: JobState, token: number) {
-    if (token !== runToken) return;
-    job = s;
-    if (s.plan) plan = s.plan as Plan3;
-    if (s.error) error = s.error;
-    void pump(s, token);
-    if (s.done && s.status === "done") void finish(s, token);
-  }
-
-  async function finish(s: JobState, token: number) {
-    let spatialFlac: Blob | null = null;
-    // Wait for the last segments, then keep the whole render on this device.
-    for (let i = 0; i < 100 && pumping; i++) await new Promise((r) => setTimeout(r, 100));
-    await pump(s, token);
-    if (token !== runToken || !s.id) return;
-    player?.setComplete();
-    guard = s.guard ? { ...s.guard, coverage: (s as { coverage?: never }).coverage ?? null } : null;
-    downloads = [
-      { label: "FLAC", url: jobs.fileUrl(backend, s.id, "spatial.flac"), file: `${current?.title ?? "song"}-spatial.flac` },
-      { label: "Plan", url: jobs.fileUrl(backend, s.id, "plan.json"), file: "plan.json" },
-    ];
+  async function loadEar(az: number, rate: number, mine: number) {
     try {
-      const rep = await fetch(jobs.fileUrl(backend, s.id, "report.json")).then((r) => r.json());
-      guard = { verdict: rep.verdict, reasons: rep.reasons, coverage: rep.coverage ?? null };
-      const flac = await fetch(jobs.fileUrl(backend, s.id, "spatial.flac")).then((r) => r.blob());
-      spatialFlac = flac;
-      if (originalBlob && current) {
-        await saveEntry({
-          id: crypto.randomUUID(), name: current.title, title: current.title, artist: current.artist,
-          createdAt: Date.now(), original: originalBlob, spatial: flac, objects: {},
-          // Plain copies: state proxies cannot be stored in IndexedDB.
-          run: JSON.parse(JSON.stringify({ track: current.track ?? null, run: s.run ?? null })),
-          report: rep, plan: s.plan, trackId: s.id, space: "dry_stage", durationS: duration,
-        });
-        await refreshLibrary();
+      const r = await engine.ear(az, rate);
+      if (mine !== job) return;
+      // 1025 bins at rate/2048 Hz each, sampled at 96 log-spaced frequencies for the chart.
+      const top = Math.min(20000, rate / 2);
+      const fc: number[] = [], left: number[] = [], right: number[] = [];
+      for (let i = 0; i < 96; i++) {
+        const f = 50 * (top / 50) ** (i / 95);
+        const k = Math.min(1024, Math.max(1, Math.round((f * 2048) / rate)));
+        fc.push(f);
+        left.push(r.left[k]);
+        right.push(r.right[k]);
       }
+      ear = { fc, left, right };
     } catch {
-      // Saving is a convenience: the song keeps playing without it.
-    }
-    // The listening test compares the original with the whole spatial render, decoded from the
-    // FLAC kept above. If that fails there is nothing to compare, and the test says so.
-    try {
-      if (originalBuf && spatialFlac) {
-        const full = await decodeInto(await spatialFlac.arrayBuffer());
-        if (token === runToken) {
-          conditions = [{ id: "original", label: "Original", buffer: originalBuf }, { id: "v3", label: "SoundStage v3", buffer: full }];
-        }
-      }
-    } catch {
-      conditions = [];
+      // The plot is a nicety; the render and its measurements stand without it.
     }
   }
 
-  async function open(i: number, items: Item[] = queue) {
-    const it = items[i];
-    if (!it) return;
-    audio();
-    void ctx?.resume();
-    reset();
-    queue = items;
-    index = i;
-    current = it;
-    sheet = "player";
-    Player ??= (await import("./components/NowPlaying.svelte")).default;
-    const token = runToken;
-    const ac = new AbortController();
-    abort = ac;
-    try {
-      if (it.kind === "upload" && it.libraryId) {
-        const e = await getEntry(it.libraryId);
-        if (!e) throw new Error("That saved render is gone from this device.");
-        const [o, s] = await Promise.all([decodeInto(await e.original.arrayBuffer()), decodeInto(await e.spatial.arrayBuffer())]);
-        if (token !== runToken) return;
-        originalBlob = e.original;
-        attach(o);
-        player?.addSegment(0, s);
-        player?.setComplete();
-        plan = e.plan as Plan3;
-        const rep = e.report as { verdict: "pass" | "review" | "fail"; reasons: string[] } | null;
-        guard = rep ? { verdict: rep.verdict, reasons: rep.reasons } : null;
-        conditions = [{ id: "original", label: "Original", buffer: o }, { id: "v3", label: "SoundStage v3", buffer: s }];
-        void player?.play();
-        return;
-      }
-      const track = it.track!;
-      if (status !== "online") {
-        // Without the server there is no spatial render, but the original can still play: fetch
-        // it from its own host (the CC licence allows streaming it) and say plainly what this is.
-        const data = await fetchArrayBuffer(track.audio_url, ac.signal).catch(() => {
-          throw new Error("The server is asleep and this track's host refused a direct stream. Try again in a minute.");
-        });
-        originalBlob = new Blob([data], { type: "audio/mpeg" });
-        const buf = await decodeInto(data);
-        if (token !== runToken) return;
-        attach(buf);
-        error = "Playing the original. The spatial version needs the server, which is waking up.";
-        void player?.play();
-        return;
-      }
-      const fmt = pickFormat(formats);
-      const opts: JobOptions = { preset: "fast", head, fmt };
-      const origPromise = fetchArrayBuffer(catalog.audioUrl(backend, track.id), ac.signal).then(async (data) => {
-        originalBlob = new Blob([data], { type: "audio/mpeg" });
-        const buf = await decodeInto(data);
-        if (token === runToken) {
-          attach(buf);
-          if (job) void pump(job, token);
-        }
-      });
-      const jobPromise = streamJob(backend, "v3_catalog", [track.id, optionsJson(opts)], (s) => onState(s, token), ac.signal);
-      await Promise.all([origPromise, jobPromise]);
-    } catch (e) {
-      if (token === runToken && !(e instanceof BackendError && e.kind === "cancelled")) {
-        error = e instanceof Error ? e.message : "That did not work.";
-      }
-    }
+  function changeParams(p: Params) {
+    params = p;
+    saveParams(p);
+    if (!source) return;
+    clearTimeout(debounce);
+    // A pause after the last change, so dragging a slider renders once, not forty times.
+    debounce = setTimeout(() => {
+      engine.cancel();
+      void run();
+    }, 350);
   }
 
-  async function startUpload(file: File, o: JobOptions) {
-    audio();
-    void ctx?.resume();
-    reset();
-    const token = runToken;
-    const ac = new AbortController();
-    abort = ac;
-    const tags = await readTags(file).catch(() => ({ title: "", artist: "", artwork: undefined }));
-    const art = makeArtworkUrl(tags.artwork) ?? "";
-    current = { id: `local:${file.name}:${file.size}`, title: tags.title || file.name.replace(/\.[^.]+$/, ""), artist: tags.artist || "Your upload", artworkUrl: art, durationS: 0, kind: "upload" };
-    queue = [current];
-    index = 0;
-    originalBlob = file;
-    Player ??= (await import("./components/NowPlaying.svelte")).default;
-    try {
-      const decoded = decodeInto(await file.arrayBuffer()).then((buf) => {
-        if (token === runToken) {
-          attach(buf);
-          if (job) void pump(job, token);
-        }
-      });
-      await ensureAwake(token);
-      if (token !== runToken) return;
-      uploading = 0;
-      let path: string;
-      try {
-        path = await uploadFile(backend, file, (f) => (uploading = f), ac.signal);
-      } catch (e) {
-        // One retry after a network failure: the Space can go to sleep or restart between the
-        // health check and the upload, and a second try after it wakes usually goes through.
-        if (!(e instanceof BackendError && e.kind === "unreachable") || token !== runToken) throw e;
-        uploading = null;
-        await ensureAwake(token);
-        if (token !== runToken) return;
-        uploading = 0;
-        path = await uploadFile(backend, file, (f) => (uploading = f), ac.signal);
-      }
-      uploading = null;
-      const opts = { ...o, fmt: pickFormat(formats) };
-      const data = [{ path, orig_name: file.name, meta: { _type: "gradio.FileData" } }, optionsJson(opts)];
-      let opened = false;
-      await Promise.all([decoded, streamJob(backend, "v3_process", data, (s) => {
-        onState(s, token);
-        if (!opened && (s.segments?.length ?? 0) > 0) {
-          opened = true;
-          sheet = "player";
-        }
-      }, ac.signal)]);
-    } catch (e) {
-      uploading = null;
-      if (token === runToken && !(e instanceof BackendError && e.kind === "cancelled")) {
-        error = e instanceof Error ? e.message : "That did not work.";
-      }
-    }
+  function tick() {
+    if (player) time = player.currentTime;
+    if (playing) raf = requestAnimationFrame(tick);
   }
 
-  function cancelJob() {
-    reset();
-    current = null;
-  }
-
-  // --- Controls -----------------------------------------------------------------------------
-
-  async function toggle() {
+  async function togglePlay() {
     if (!player) return;
-    if (player.isPlaying) player.pause();
-    else await player.play();
-    playing = player.isPlaying;
+    if (playing) {
+      player.pause();
+      playing = false;
+      cancelAnimationFrame(raf);
+      time = player.currentTime;
+    } else {
+      try {
+        await player.play();
+        playing = true;
+        raf = requestAnimationFrame(tick);
+      } catch {
+        error = "This browser would not start audio. Try pressing play again.";
+      }
+    }
   }
-  async function seek(t: number) {
-    await player?.seek(t);
-    haptic?.reset(t);
-    time = t;
-  }
+
   function setSide(s: Side) {
+    if (s === "spatial" && !ready) return;
     side = s;
     player?.setSide(s);
   }
-  function setFeel() {
-    feel = !feel;
-    if (haptic) {
-      haptic.enabled = feel;
-      haptic.reset(time);
-    }
+
+  async function seek(t: number) {
+    if (!player) return;
+    await player.seek(t);
+    time = player.currentTime;
   }
 
-  function cycleTheme() {
-    theme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
-    setTheme(theme);
-  }
-  function setTheme(t: ThemeChoice) {
-    theme = t;
-    saveChoice(t);
-    stopTheme();
-    stopTheme = initTheme(t);
+  function baseName(): string {
+    const n = source?.name ?? "soundstage";
+    const i = n.lastIndexOf(".");
+    return (i > 0 ? n.slice(0, i) : n).replace(/[\\/:*?"<>|]+/g, "_");
   }
 
-  async function removeItem(it: Item) {
-    if (!it.libraryId) return;
-    await removeEntry(it.libraryId);
-    await refreshLibrary();
+  function download(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
-  async function openCalibration() {
-    CalibrationC ??= (await import("./components/Calibration.svelte")).default;
-    sheet = "calibrate";
+  function exportWav(format: "pcm24" | "float32") {
+    if (!spatial || !source) return;
+    download(encodeWav(spatial.left, spatial.right, source.rate, format), `${baseName()} (SoundStage binaural${format === "float32" ? ", float" : ""}).wav`);
   }
-  async function openTest() {
-    BlindTest ??= (await import("./components/BlindTest.svelte")).default;
-    sheet = "test";
+
+  function exportReport() {
+    if (!source || !before) return;
+    const doc = {
+      tool: "SoundStage",
+      engine: report?.engine ?? null,
+      created: new Date().toISOString(),
+      source: { name: source.name, format: source.format, sampleRate: source.rate, seconds: duration, notes: source.notes },
+      settings: rendered,
+      render: report,
+      original: before,
+      spatial: after,
+    };
+    // JSON has no infinities: write them as strings so "silent" and "cancels" survive.
+    const json = JSON.stringify(doc, (_k, v) => (typeof v === "number" && !Number.isFinite(v) ? String(v) : v), 2);
+    download(new Blob([json], { type: "application/json" }), `${baseName()} (SoundStage report).json`);
   }
 
   function onKey(e: KeyboardEvent) {
-    const el = e.target as HTMLElement | null;
-    if (!current || el?.closest("input, textarea, select, [contenteditable]")) return;
-    if (e.code === "Space" && !el?.closest("button, a")) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("input, textarea, select, button, summary, a, [contenteditable]")) return;
+    if (!player) return;
+    const k = e.key.toLowerCase();
+    if (k === " ") {
       e.preventDefault();
-      void toggle();
-    } else if (e.key === "ArrowRight") void seek(Math.min(duration, time + 5));
+      void togglePlay();
+    } else if (k === "a") setSide("original");
+    else if (k === "b") setSide("spatial");
+    else if (k === "t") setSide(side === "spatial" ? "original" : "spatial");
     else if (e.key === "ArrowLeft") void seek(Math.max(0, time - 5));
-    else if (e.key.toLowerCase() === "o") setSide(side === "spatial" ? "original" : "spatial");
+    else if (e.key === "ArrowRight") void seek(Math.min(duration, time + 5));
   }
 
-  $effect(() => {
-    if (!current) return;
-    setMediaSession(
-      { title: current.title, artist: current.artist, artworkUrl: current.artworkUrl || null },
-      { play: () => void toggle(), pause: () => void toggle(), seek: (t) => void seek(t), position: () => ({ t: time, duration }) },
-    );
-  });
+  function cycleTheme() {
+    theme = shown === "dark" ? "light" : "dark";
+    saveChoice(theme);
+    stopTheme();
+    // A `?theme=` in the address would keep forcing the old theme, so drop it once the listener
+    // has chosen for themselves.
+    if (new URLSearchParams(location.search).has("theme")) {
+      const url = new URL(location.href);
+      url.searchParams.delete("theme");
+      history.replaceState(history.state, "", url);
+    }
+    stopTheme = initTheme(theme, onApply);
+  }
 
   onMount(() => {
-    stopTheme = initTheme(theme);
-    void check();
-    void refreshLibrary();
-  });
-  onDestroy(() => {
-    stopTheme();
-    cancelAnimationFrame(raf);
-    player?.dispose();
+    stopTheme = initTheme(theme, onApply);
+    // Something to hear straight away: the demo groove, generated here, rendered in the
+    // background while the page settles. Nothing plays until the listener presses play.
+    const start = () => {
+      if (!source) pickSignal("demo-groove");
+    };
+    if ("requestIdleCallback" in window) requestIdleCallback(start, { timeout: 800 });
+    else setTimeout(start, 200);
   });
 
-  const renderProgress = $derived.by(() => {
-    const j = job as JobState | null;
-    const p = player as StreamPlayer | null;
-    return j?.chunks_total ? (j.chunks_done ?? 0) / j.chunks_total : p?.isComplete ? 1 : 0;
+  onDestroy(() => {
+    stopTheme();
+    clearTimeout(debounce);
+    stopPlayer();
+    engine.dispose();
+    void ctx?.close();
   });
-  const spatialReady = $derived.by(() => {
-    const p = player as StreamPlayer | null;
-    return !!p && (p.isComplete || readyUntil >= time + 1);
-  });
+
+  const isDark = $derived(shown === "dark");
 </script>
 
 <svelte:window onkeydown={onKey} />
-<a class="skip" href="#main">Skip to the content</a>
 
-<TabBar {tab} {theme} onselect={(t) => { tab = t; browseGenre = ""; }} ontheme={cycleTheme} oncredits={() => (creditsOpen = true)} />
+<header class="top">
+  <a class="brand" href="/" aria-label="SoundStage, home">
+    <Logo size={30} />
+    <span>SoundStage</span>
+  </a>
+  <nav>
+    <a class="btn ghost small-btn" href="#how">How it works</a>
+    <a class="btn ghost small-btn" href="https://github.com/danielomoteshohacks/stage-spatial-audio" rel="noopener">Source</a>
+    <button type="button" class="btn icon ghost" aria-label={isDark ? "Use the light theme" : "Use the dark theme"} onclick={cycleTheme}>
+      <Icon name={isDark ? "sun" : "moon"} />
+    </button>
+  </nav>
+</header>
 
-{#if tab === "home"}
-  <Home
-    recents={libItems.slice(0, 8)}
-    {shelves}
-    {status}
-    onplay={(i, q) => open(Math.max(0, q.findIndex((x) => x.id === i.id)), q)}
-    onbrowse={(g) => { browseGenre = g ?? ""; tab = "browse"; }}
-    oncreate={() => (tab = "create")}
-  />
-{:else if tab === "browse"}
-  <Browse {backend} {shelves} initial={browseGenre} onplay={(i, q) => open(Math.max(0, q.findIndex((x) => x.id === i.id)), q)} />
-{:else if tab === "library"}
-  <Library items={libItems} {sizes} onplay={(i, q) => open(Math.max(0, q.findIndex((x) => x.id === i.id)), q)} onremove={removeItem} oncreate={() => (tab = "create")} />
-{:else}
-  <Create {job} {uploading} {waking} {head} {error} onstart={startUpload} oncancel={cancelJob} oncalibrate={openCalibration} />
-{/if}
+<main class="page">
+  <section class="intro">
+    <h1>Stereo to binaural, in your browser.</h1>
+    <p class="muted">
+      Put on headphones, load a mix and switch between the original and the spatial render without losing your place.
+      SoundStage moves the mix out of your head and in front of you, keeps the vocal and the tone as recorded, and measures
+      both versions. Nothing is uploaded.
+    </p>
+  </section>
 
-{#if current && sheet !== "player"}
-  <MiniPlayer item={current} {playing} busy={buffering || (!player && !error)} {side} {time} {duration} onopen={() => (sheet = "player")} ontoggle={toggle} />
-{/if}
+  <div class="grid">
+    <div class="main-col">
+      <section class="card" aria-labelledby="src-h">
+        <div class="card-head">
+          <h2 id="src-h">Input</h2>
+          {#if source}<DropZone compact onfile={pickFile} />{/if}
+        </div>
+        {#if !source}
+          <DropZone onfile={pickFile} />
+        {:else}
+          <div class="file">
+            <p class="name">{source.name}</p>
+            <p class="faint small">{source.format} · {(source.rate / 1000).toFixed(1)} kHz · {formatTime(duration)}</p>
+            {#if about}<p class="muted small">{about}</p>{/if}
+            {#each warnings as w (w)}<p class="note small">{w}</p>{/each}
+          </div>
+        {/if}
+        <div class="signals">
+          <span class="faint small">Test signals</span>
+          {#each SIGNALS as s (s.id)}
+            <button type="button" class="chip" aria-pressed={source?.kind === s.id} onclick={() => pickSignal(s.id)}>{s.name}</button>
+          {/each}
+        </div>
+      </section>
 
-<!-- A sheet closed from code fires its close event too; only act when it is still the one showing. -->
-<Sheet open={sheet === "player"} title="Now playing" full bare onclose={() => sheet === "player" && (sheet = "none")}>
-  {#if current && Player}
-    <Player
-      item={current} {queue} {index} {playing} busy={!player && !error} {buffering} {time} {duration} {readyUntil}
-      {renderProgress} {spatialReady} {side} {plan} {guard} {feel} canFeel={canVibrate()} {downloads}
-      onclose={() => (sheet = "none")} ontoggle={toggle} onseek={seek} onside={setSide}
-      onprev={() => open(index - 1)} onnext={() => open(index + 1)} onpick={(i) => open(i)}
-      onfeel={setFeel} oncalibrate={openCalibration}
-    />
-    {#if error}<p role="alert" class="err">{error}</p>{/if}
-  {/if}
-</Sheet>
+      <section class="card" aria-labelledby="play-h">
+        <div class="card-head">
+          <h2 id="play-h">Listen</h2>
+          <span class="faint small"><Icon name="headphones" size={16} /> Headphones on</span>
+        </div>
+        {#if source}
+          <Waveform {peaks} {time} {duration} {cues} {side} onseek={seek} />
+          <div class="transport">
+            <button type="button" class="btn icon primary play" aria-label={playing ? "Pause" : "Play"} onclick={togglePlay}>
+              <Icon name={playing ? "pause" : "play"} size={22} />
+            </button>
+            <div class="ab" role="radiogroup" aria-label="Which version to hear">
+              <button type="button" role="radio" class="side original" aria-checked={side === "original"} onclick={() => setSide("original")}>
+                <span class="key">A</span> Original
+              </button>
+              <button type="button" role="radio" class="side spatial" aria-checked={side === "spatial"} disabled={!ready} onclick={() => setSide("spatial")}>
+                <span class="key">B</span> Spatial
+              </button>
+            </div>
+          </div>
+          {#if progress !== null}
+            <div class="progress" aria-hidden="true"><span style:width="{Math.round(progress * 100)}%"></span></div>
+          {/if}
+          {#if stale && progress === null}<p class="faint small">Settings changed; rendering again…</p>{/if}
+        {:else}
+          <p class="faint">Choose a file or a test signal to start.</p>
+        {/if}
+        <p class="status" role="status" aria-live="polite" class:err={!!error}>{status}</p>
+      </section>
 
-<Sheet open={sheet === "calibrate"} title="Fit to my ears" onclose={() => sheet === "calibrate" && (sheet = current ? "player" : "none")}>
-  {#if CalibrationC}
-    <CalibrationC {backend} ondone={(h) => { head = h; sheet = current ? "player" : "none"; }} onclose={() => (sheet = current ? "player" : "none")} />
-  {/if}
-</Sheet>
+      <section class="card" aria-labelledby="an-h">
+        <div class="card-head">
+          <h2 id="an-h">Measurements</h2>
+          <div class="exports">
+            <button type="button" class="btn small-btn" disabled={!ready} onclick={() => exportWav("pcm24")}><Icon name="download" size={16} /> WAV, 24-bit</button>
+            <button type="button" class="btn ghost small-btn" disabled={!ready} onclick={() => exportWav("float32")}>32-bit float</button>
+            <button type="button" class="btn ghost small-btn" disabled={!before} onclick={exportReport}>Report (JSON)</button>
+          </div>
+        </div>
+        {#if before}
+          <Analysis {before} {after} {report} {duration} {ear} stageDeg={rendered?.stageDeg ?? params.stageDeg} />
+        {:else}
+          <p class="faint">Measurements appear here once the input is analysed.</p>
+        {/if}
+      </section>
+    </div>
 
-<Sheet open={sheet === "test"} title="Listening test" onclose={() => sheet === "test" && (sheet = "none")}>
-  {#if BlindTest && conditions.length > 1 && ctx && current}
-    <BlindTest {ctx} track={current.title} {conditions} />
-  {:else}
-    <p class="muted">Play a song to the end of its render first: the test compares what you just heard.</p>
-  {/if}
-</Sheet>
+    <aside class="side-col">
+      <section class="card sticky" aria-labelledby="ctl-h">
+        <h2 id="ctl-h">Render</h2>
+        <Controls {params} onchange={changeParams} />
+      </section>
+    </aside>
+  </div>
 
-<Sheet open={creditsOpen} title="Credits and settings" onclose={() => (creditsOpen = false)}>
-  <Credits {backend} {theme} onbackend={(u) => { backend = saveBackendUrl(u); void check(); }} ontheme={setTheme} ontest={openTest} />
-</Sheet>
+  <section id="how" class="card how" aria-labelledby="how-h">
+    <h2 id="how-h">How it works</h2>
+    <About />
+  </section>
+</main>
+
+<footer class="foot faint small">
+  <p>SoundStage by Daniel Omotesho. Head filters from the SADIE II database (University of York, Apache 2.0).</p>
+</footer>
 
 <style>
-  .skip {
-    position: fixed;
-    left: var(--gap-3);
-    top: -60px;
-    z-index: 100;
-    padding: var(--gap-2) var(--gap-4);
-    border-radius: var(--radius-pill);
+  .top {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--gap-3);
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: max(var(--gap-3), env(safe-area-inset-top)) var(--gap-4) var(--gap-3);
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--gap-2);
+    color: var(--text);
+    text-decoration: none;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: var(--text-lg);
+    letter-spacing: -0.02em;
+  }
+  nav {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-1);
+  }
+  .small-btn {
+    min-height: 36px;
+    padding: 0 var(--gap-3);
+    font-size: var(--text-sm);
+    text-decoration: none;
+  }
+  @media (max-width: 520px) {
+    nav .small-btn:not(:first-child) {
+      display: none;
+    }
+  }
+  .page {
+    position: relative;
+    z-index: 1;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 var(--gap-4) var(--gap-7);
+  }
+  .intro {
+    max-width: 720px;
+    padding: var(--gap-5) 0 var(--gap-5);
+  }
+  h1 {
+    font-size: var(--text-hero);
+    margin-bottom: var(--gap-3);
+  }
+  .grid {
+    display: grid;
+    gap: var(--gap-4);
+  }
+  @media (min-width: 960px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr) 340px;
+      align-items: start;
+    }
+    .sticky {
+      position: sticky;
+      top: var(--gap-4);
+    }
+  }
+  .main-col,
+  .side-col {
+    display: grid;
+    gap: var(--gap-4);
+    min-width: 0;
+  }
+  .card {
     background: var(--surface);
-    box-shadow: var(--shadow-2);
-    transition: top var(--dur-2) var(--ease);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-1);
+    padding: var(--gap-5);
+    min-width: 0;
   }
-  .skip:focus {
-    top: var(--gap-3);
+  h2 {
+    font-size: var(--text-lg);
+    letter-spacing: -0.02em;
   }
-  .err {
-    color: var(--fail);
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--gap-3);
+    margin-bottom: var(--gap-4);
+  }
+  .card-head .faint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .file .name {
     font-weight: 600;
-    padding: 0 var(--gap-5);
+    overflow-wrap: anywhere;
+  }
+  .file p + p {
+    margin-top: var(--gap-1);
+  }
+  .note {
+    color: var(--review);
+  }
+  .signals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--gap-2);
+    margin-top: var(--gap-4);
+  }
+  .transport {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-4);
+    margin-top: var(--gap-4);
+    flex-wrap: wrap;
+  }
+  .play {
+    width: 56px;
+    height: 56px;
+  }
+  .ab {
+    display: inline-flex;
+    padding: 4px;
+    gap: 4px;
+    background: var(--surface-2);
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
+  }
+  .side {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--gap-2);
+    min-height: 44px;
+    padding: 0 var(--gap-4);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    font-weight: 600;
+    color: var(--text-2);
+    transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+  }
+  .side .key {
+    font-size: var(--text-xs);
+    border: 1px solid currentColor;
+    border-radius: 5px;
+    padding: 0 5px;
+    opacity: 0.7;
+  }
+  .side.original[aria-checked="true"] {
+    background: var(--coral);
+    color: #fff;
+  }
+  .side.spatial[aria-checked="true"] {
+    background: var(--lagoon);
+    color: var(--accent-ink);
+  }
+  :global([data-theme="dark"]) .side.original[aria-checked="true"] {
+    color: #2a0c05;
+  }
+  .side:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--surface-3);
+    overflow: hidden;
+    margin-top: var(--gap-4);
+  }
+  .progress span {
+    display: block;
+    height: 100%;
+    background: var(--lagoon);
+    transition: width 120ms linear;
+  }
+  .status {
+    min-height: 1.5em;
+    margin-top: var(--gap-3);
+    font-size: var(--text-sm);
+    color: var(--text-2);
+  }
+  .status.err {
+    color: var(--fail);
+  }
+  .exports {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap-2);
+  }
+  .how {
+    margin-top: var(--gap-4);
+    max-width: 860px;
+  }
+  .how h2 {
+    margin-bottom: var(--gap-4);
+  }
+  .foot {
+    position: relative;
+    z-index: 1;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 var(--gap-4) max(var(--gap-6), env(safe-area-inset-bottom));
   }
 </style>

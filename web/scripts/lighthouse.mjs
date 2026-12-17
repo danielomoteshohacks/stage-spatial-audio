@@ -25,7 +25,7 @@ try {
   }
   // Three runs and the median per category, as Lighthouse CI does by default: one run on a
   // shared CI machine varies by 0.1 or more (0.97 and 0.85 on the same build).
-  // Both themes: light is the default, dark is what a listener with a dark system gets.
+  // Both themes: light is the default, dark is what a listener gets once they choose it.
   for (const theme of ["light", "dark"]) {
   const runs = [];
   for (let i = 0; i < RUNS; i++) {
@@ -36,6 +36,11 @@ try {
     if (run.status !== 0) process.exit(run.status ?? 1);
     const report = JSON.parse(readFileSync(out, "utf8"));
     runs.push(Object.fromEntries(Object.entries(report.categories).map(([k, v]) => [k, v.score])));
+    // The metrics behind the performance score, so a drop says where the time went.
+    const metric = (id) => Math.round(report.audits[id]?.numericValue ?? NaN);
+    console.log(`  ${theme} run ${i + 1}: FCP ${metric("first-contentful-paint")} ms, LCP ${metric("largest-contentful-paint")} ms,` +
+      ` TBT ${metric("total-blocking-time")} ms, speed index ${metric("speed-index")} ms,` +
+      ` CLS ${report.audits["cumulative-layout-shift"]?.numericValue?.toFixed(3)}`);
   }
   const median = (xs) => [...xs].sort((p, q) => p - q)[Math.floor(xs.length / 2)];
   const scores = Object.fromEntries(Object.keys(runs[0]).map((k) => [k, median(runs.map((r) => r[k]))]));
