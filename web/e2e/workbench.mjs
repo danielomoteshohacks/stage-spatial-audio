@@ -285,13 +285,21 @@ try {
     await page.getByRole("button", { name: "Play" }).click();
     await sleep(1500);
     const playing = await page.textContent(".status");
-    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    // Focus is still on the Pause button here, as it is for anyone who clicked Play: the
+    // shortcuts have to work from there without clicking the page first.
     await page.keyboard.press("a");
     const a = await page.getAttribute('[role="radio"].original', "aria-checked");
     await page.keyboard.press("b");
     const b = await page.getAttribute('[role="radio"].spatial', "aria-checked");
+    await page.keyboard.press("t");
+    const t = await page.getAttribute('[role="radio"].original', "aria-checked");
+    const still = await page.textContent(".status");
     await page.getByRole("button", { name: "Pause" }).click();
-    check("player: plays, and the A and B keys switch", /^Playing/.test(playing ?? "") && a === "true" && b === "true", { playing, a, b });
+    check(
+      "player: plays, and A, B and T switch with focus on the play button",
+      /^Playing/.test(playing ?? "") && a === "true" && b === "true" && t === "true" && /^Playing/.test(still ?? ""),
+      { playing, a, b, t, still },
+    );
     await page.reload();
     await settle(page);
     const kept = await page.getByRole("slider", { name: "Stage width" }).inputValue();

@@ -21,6 +21,8 @@ All notable changes are recorded here. The format follows
   whole-song measures stay close to the record by design; this one shows the head's delays.
 
 ### Fixed
+- The A, B, T and arrow shortcuts did nothing while focus sat on a button, which is where it
+  is right after clicking Play; they now work there, and Space and Enter still press the button.
 - The live page tried to reach a server at 127.0.0.1 (#16).
 - Third-octave bands below about 40 Hz could hold no FFT bin and read as silent; bins now count
   by their overlap with each band.

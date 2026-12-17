@@ -317,9 +317,15 @@
   function onKey(e: KeyboardEvent) {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target as HTMLElement | null;
-    if (t?.closest("input, textarea, select, button, summary, a, [contenteditable]")) return;
+    // Text fields and sliders own every key, so the shortcuts stay out of their way.
+    if (t?.closest("input, textarea, select, [contenteditable]")) return;
+    // A button or link keeps focus after it is clicked (Play, A, B, a test signal). Space and
+    // Enter belong to it, but the letter and arrow shortcuts must still work there, or the most
+    // common move, click Play then press T, does nothing.
+    const onControl = !!t?.closest("button, summary, a");
     if (!player) return;
     const k = e.key.toLowerCase();
+    if (onControl && (k === " " || k === "enter")) return;
     if (k === " ") {
       e.preventDefault();
       void togglePlay();
